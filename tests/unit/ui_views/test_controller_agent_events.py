@@ -1688,3 +1688,28 @@ def test_overlay_pending_outbox_watch_events_protects_remote_snapshot() -> None:
     assert episode["watched"] is True
     assert episode["last_played_position"] == 120
     assert episode["last_played_at"] == 999.0
+
+
+def test_cache_series_metrics_counts_episodes_with_versions_only(
+    test_controller: Controller,
+) -> None:
+    test_controller.cached_library_data = {
+        "Yellowjackets": {
+            "name": "Yellowjackets",
+            "seasons": {
+                "Season 1": {
+                    "episodes": [
+                        {
+                            "name": "Pilot",
+                            "path": None,
+                            "versions": [{"path": "/tv/Yellowjackets/S01E01.mkv"}],
+                            "watched": False,
+                        }
+                    ]
+                }
+            },
+        }
+    }
+    test_controller._cache_series_metrics()
+    metrics = test_controller.cached_library_data["Yellowjackets"]["metrics"]
+    assert metrics["total_episodes"] == 1
