@@ -1263,9 +1263,8 @@ class Controller(QObject):
                                 agent_url,
                             )
                             results.append((agent_url, file_path))
-                    else:
-                        if not self._is_local_only_source_path(normalized_file_path):
-                            results.append((agent_url, file_path))
+                    elif not self._is_local_only_source_path(normalized_file_path):
+                        results.append((agent_url, file_path))
 
         return results
 
