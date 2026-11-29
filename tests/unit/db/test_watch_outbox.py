@@ -80,7 +80,7 @@ def test_outbox_coalesces_by_agent_and_path(tmp_path: Path) -> None:
     enqueue_watch_sync_events(
         [
             {
-                "agent_url": "http://agent:8080",
+                "agent_url": "http://example.invalid:8080",
                 "media_type": "episode",
                 "remote_path": "/tv/show/s01e01.mkv",
                 "local_path": "/Volumes/tv/show/s01e01.mkv",
@@ -89,7 +89,7 @@ def test_outbox_coalesces_by_agent_and_path(tmp_path: Path) -> None:
                 "created_at": 100.0,
             },
             {
-                "agent_url": "http://agent:8080",
+                "agent_url": "http://example.invalid:8080",
                 "media_type": "episode",
                 "remote_path": "/tv/show/s01e01.mkv",
                 "event": "unwatched",
@@ -99,7 +99,7 @@ def test_outbox_coalesces_by_agent_and_path(tmp_path: Path) -> None:
             },
             # Stale event with older timestamp must not overwrite 105.0
             {
-                "agent_url": "http://agent:8080",
+                "agent_url": "http://example.invalid:8080",
                 "media_type": "episode",
                 "remote_path": "/tv/show/s01e01.mkv",
                 "event": "complete",
@@ -111,7 +111,7 @@ def test_outbox_coalesces_by_agent_and_path(tmp_path: Path) -> None:
     )
 
     due = get_due_watch_sync_events(
-        "http://agent:8080", now=200.0, session_factory=session_factory
+        "http://example.invalid:8080", now=200.0, session_factory=session_factory
     )
     assert len(due) == 1
     assert due[0]["event"] == "unwatched"
@@ -124,7 +124,7 @@ def test_outbox_stop_preserves_unsent_watched_flag(tmp_path: Path) -> None:
     enqueue_watch_sync_events(
         [
             {
-                "agent_url": "http://agent:8080",
+                "agent_url": "http://example.invalid:8080",
                 "media_type": "episode",
                 "remote_path": "/tv/show/s01e02.mkv",
                 "event": "complete",
@@ -132,7 +132,7 @@ def test_outbox_stop_preserves_unsent_watched_flag(tmp_path: Path) -> None:
                 "created_at": 100.0,
             },
             {
-                "agent_url": "http://agent:8080",
+                "agent_url": "http://example.invalid:8080",
                 "media_type": "episode",
                 "remote_path": "/tv/show/s01e02.mkv",
                 "event": "stop",
@@ -145,7 +145,7 @@ def test_outbox_stop_preserves_unsent_watched_flag(tmp_path: Path) -> None:
     )
 
     due = get_due_watch_sync_events(
-        "http://agent:8080", now=200.0, session_factory=session_factory
+        "http://example.invalid:8080", now=200.0, session_factory=session_factory
     )
     assert len(due) == 1
     assert due[0]["event"] == "complete"
@@ -158,7 +158,7 @@ def test_outbox_midflight_supersede_prevents_deletion(tmp_path: Path) -> None:
     enqueue_watch_sync_events(
         [
             {
-                "agent_url": "http://agent:8080",
+                "agent_url": "http://example.invalid:8080",
                 "media_type": "episode",
                 "remote_path": "/tv/show/s01e03.mkv",
                 "event": "complete",
@@ -169,7 +169,7 @@ def test_outbox_midflight_supersede_prevents_deletion(tmp_path: Path) -> None:
         session_factory=session_factory,
     )
     due = get_due_watch_sync_events(
-        "http://agent:8080", now=200.0, session_factory=session_factory
+        "http://example.invalid:8080", now=200.0, session_factory=session_factory
     )
     row_identifier = due[0]["id"]
 
@@ -177,7 +177,7 @@ def test_outbox_midflight_supersede_prevents_deletion(tmp_path: Path) -> None:
     enqueue_watch_sync_events(
         [
             {
-                "agent_url": "http://agent:8080",
+                "agent_url": "http://example.invalid:8080",
                 "media_type": "episode",
                 "remote_path": "/tv/show/s01e03.mkv",
                 "event": "unwatched",
@@ -205,7 +205,7 @@ def test_outbox_service_retries_with_backoff_then_succeeds(tmp_path: Path) -> No
     enqueue_watch_sync_events(
         [
             {
-                "agent_url": "http://agent:8080",
+                "agent_url": "http://example.invalid:8080",
                 "media_type": "episode",
                 "remote_path": "/tv/show/s01e04.mkv",
                 "event": "complete",
@@ -222,7 +222,7 @@ def test_outbox_service_retries_with_backoff_then_succeeds(tmp_path: Path) -> No
     ):
         failed_summary = service.drain_all_due(now=100.0)
 
-    assert failed_summary == {"http://agent:8080": {"sent": 0, "failed": 1}}
+    assert failed_summary == {"http://example.invalid:8080": {"sent": 0, "failed": 1}}
     assert list_due_agent_urls(now=101.0, session_factory=session_factory) == []
 
     with patch(
@@ -231,7 +231,9 @@ def test_outbox_service_retries_with_backoff_then_succeeds(tmp_path: Path) -> No
     ) as mock_record:
         recovered_summary = service.drain_all_due(now=200.0)
 
-    assert recovered_summary == {"http://agent:8080": {"sent": 1, "failed": 0}}
+    assert recovered_summary == {
+        "http://example.invalid:8080": {"sent": 1, "failed": 0}
+    }
     mock_record.assert_called_once()
     assert get_pending_watch_sync_snapshot(session_factory=session_factory) == []
 
@@ -243,7 +245,7 @@ def test_mark_watch_sync_events_failed_records_error_and_attempts(
     enqueue_watch_sync_events(
         [
             {
-                "agent_url": "http://agent:8080",
+                "agent_url": "http://example.invalid:8080",
                 "media_type": "movie",
                 "remote_path": "/movies/Film.mkv",
                 "event": "complete",
@@ -254,7 +256,7 @@ def test_mark_watch_sync_events_failed_records_error_and_attempts(
         session_factory=session_factory,
     )
     due = get_due_watch_sync_events(
-        "http://agent:8080", now=60.0, session_factory=session_factory
+        "http://example.invalid:8080", now=60.0, session_factory=session_factory
     )
     updated = mark_watch_sync_events_failed(
         [due[0]["id"]],
