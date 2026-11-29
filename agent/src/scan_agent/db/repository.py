@@ -689,7 +689,9 @@ def _consolidate_series_items_by_tmdb(
             or series_data.get("tmdb_identifier")
             or series_data.get("tmdb_id")
         )
-        tmdb_identifier = str(raw_tmdb_identifier).strip() if raw_tmdb_identifier else ""
+        tmdb_identifier = (
+            str(raw_tmdb_identifier).strip() if raw_tmdb_identifier else ""
+        )
         if not tmdb_identifier or tmdb_identifier not in primary_by_tmdb:
             if tmdb_identifier:
                 primary_by_tmdb[tmdb_identifier] = folder_name
