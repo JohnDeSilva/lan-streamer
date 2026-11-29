@@ -1911,8 +1911,7 @@ def test_browse_watch_status_filter_for_series_and_movies(
 
     # Initially unwatched
     assert (
-        len(api_client.get("/api/v1/library/series?watch_status=unwatched").json())
-        == 1
+        len(api_client.get("/api/v1/library/series?watch_status=unwatched").json()) == 1
     )
     assert (
         len(api_client.get("/api/v1/library/series?watch_status=in_progress").json())
@@ -1937,8 +1936,7 @@ def test_browse_watch_status_filter_for_series_and_movies(
         == 1
     )
     assert (
-        len(api_client.get("/api/v1/library/series?watch_status=unwatched").json())
-        == 0
+        len(api_client.get("/api/v1/library/series?watch_status=unwatched").json()) == 0
     )
 
     # Mark entire series watched -> watched
@@ -1964,8 +1962,7 @@ def test_browse_watch_status_filter_for_series_and_movies(
     assert len(movies_list) >= 1
     movie_id = movies_list[0]["id"]
     assert (
-        len(api_client.get("/api/v1/library/movies?watch_status=unwatched").json())
-        == 1
+        len(api_client.get("/api/v1/library/movies?watch_status=unwatched").json()) == 1
     )
     api_client.post(
         "/api/v1/watch/events",
