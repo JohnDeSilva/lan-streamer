@@ -146,21 +146,48 @@ class WatchSyncOutboxService:
                     payload_events.append(payload_item)
 
                 try:
-                    response_data = scan_agent_client.sync_watch_events(
-                        agent_url, payload_events
-                    )
-                    unmatched_paths = (
-                        response_data.get("unmatched_paths")
-                        if isinstance(response_data, dict)
-                        else None
-                    )
-                    if unmatched_paths:
-                        logger.warning(
-                            "Agent '%s' could not match %d watch-sync path(s): %s",
-                            agent_url,
-                            len(unmatched_paths),
-                            unmatched_paths,
+                    if len(due_events) == 1:
+                        single_row = due_events[0]
+                        single_kwargs: dict[str, Any] = {
+                            "agent_url": agent_url,
+                            "media_type": single_row["media_type"],
+                            "path": single_row["remote_path"],
+                            "event": single_row["event"],
+                        }
+                        if single_row["watched"] is not None:
+                            single_kwargs["watched"] = bool(single_row["watched"])
+                        if single_row["position_seconds"] is not None:
+                            single_kwargs["position_seconds"] = float(
+                                single_row["position_seconds"]
+                            )
+                        response_data = scan_agent_client.record_watch_event(
+                            **single_kwargs
                         )
+                        if (
+                            isinstance(response_data, dict)
+                            and response_data.get("matched") is False
+                        ):
+                            logger.warning(
+                                "Agent '%s' could not match watch-sync path: %s",
+                                agent_url,
+                                single_row["remote_path"],
+                            )
+                    else:
+                        response_data = scan_agent_client.sync_watch_events(
+                            agent_url, payload_events
+                        )
+                        unmatched_paths = (
+                            response_data.get("unmatched_paths")
+                            if isinstance(response_data, dict)
+                            else None
+                        )
+                        if unmatched_paths:
+                            logger.warning(
+                                "Agent '%s' could not match %d watch-sync path(s): %s",
+                                agent_url,
+                                len(unmatched_paths),
+                                unmatched_paths,
+                            )
                     mark_watch_sync_events_succeeded(
                         event_identifiers,
                         expected_timestamps=expected_timestamps,
