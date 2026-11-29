@@ -477,6 +477,51 @@ def test_recent_watch_events_are_reapplied_after_sync(
     )
 
 
+def test_desktop_watch_toggle_preserved_across_in_flight_remote_sync(
+    test_controller: Controller,
+) -> None:
+    """Desktop watch toggles must survive an in-flight remote sync snapshot."""
+    test_controller._config.libraries["Remote TV"] = {
+        "type": "tv",
+        "management_type": "remote",
+        "sources": [{"type": "agent", "agent_url": "http://agent.local:8800"}],
+    }
+    remote_episode_path = "/remote/tv/Show Alpha/S01E01.mkv"
+
+    with patch(
+        "lan_streamer.services.scan_agent_client.scan_agent_client.record_watch_event"
+    ):
+        test_controller._sync_watched_to_agents(
+            [remote_episode_path], watched=True, target_libraries=["Remote TV"]
+        )
+        test_controller.async_task_manager.stop_all()
+
+    # Simulate an in-flight sync finishing with a stale watched=False snapshot.
+    test_controller._remote_library_memory_cache["Remote TV"] = {
+        "Show Alpha": {
+            "name": "Show Alpha",
+            "seasons": {
+                "Season 1": {
+                    "episodes": [
+                        {
+                            "path": remote_episode_path,
+                            "watched": False,
+                            "last_played_at": 100.0,
+                        }
+                    ]
+                }
+            },
+        }
+    }
+
+    test_controller._reapply_recent_remote_watch_events(library_name="Remote TV")
+
+    restored_episode = test_controller._remote_library_memory_cache["Remote TV"][
+        "Show Alpha"
+    ]["seasons"]["Season 1"]["episodes"][0]
+    assert restored_episode["watched"] is True
+
+
 def test_remote_sync_finalization_runs_off_the_signal_handler(
     test_controller: Controller,
 ) -> None:

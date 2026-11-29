@@ -1255,33 +1255,43 @@ class Controller(QObject):
                                 break
                         if matched:
                             results.append((agent_url, remote_path))
+                        elif not self._is_local_only_source_path(normalized_file_path):
+                            logger.debug(
+                                "Path '%s' did not match configured mount_mappings for agent '%s'; "
+                                "falling back to raw path",
+                                file_path,
+                                agent_url,
+                            )
+                            results.append((agent_url, file_path))
                     else:
-                        is_local_file = False
-                        for candidate_library in self._config.libraries.values():
-                            candidate_sources = get_library_sources(candidate_library)
-                            for candidate_source in candidate_sources:
-                                if candidate_source.get(
-                                    "type"
-                                ) == "local" and candidate_source.get("path"):
-                                    norm_local_source = (
-                                        os.path.normpath(candidate_source["path"])
-                                        .replace("\\", "/")
-                                        .rstrip("/")
-                                    )
-                                    if (
-                                        normalized_file_path == norm_local_source
-                                        or normalized_file_path.startswith(
-                                            norm_local_source + "/"
-                                        )
-                                    ):
-                                        is_local_file = True
-                                        break
-                            if is_local_file:
-                                break
-                        if not is_local_file:
+                        if not self._is_local_only_source_path(normalized_file_path):
                             results.append((agent_url, file_path))
 
         return results
+
+    def _is_local_only_source_path(self, normalized_file_path: str) -> bool:
+        """Return True if *normalized_file_path* resides under a configured local source."""
+        import os
+
+        from lan_streamer.system.config import get_library_sources
+
+        for candidate_library in self._config.libraries.values():
+            candidate_sources = get_library_sources(candidate_library)
+            for candidate_source in candidate_sources:
+                if candidate_source.get("type") == "local" and candidate_source.get(
+                    "path"
+                ):
+                    norm_local_source = (
+                        os.path.normpath(candidate_source["path"])
+                        .replace("\\", "/")
+                        .rstrip("/")
+                    )
+                    if (
+                        normalized_file_path == norm_local_source
+                        or normalized_file_path.startswith(norm_local_source + "/")
+                    ):
+                        return True
+        return False
 
     def _sync_watched_to_agents(
         self,
@@ -1293,6 +1303,29 @@ class Controller(QObject):
         """Asynchronously dispatch watched status synchronization to relevant remote scan agents."""
         if not file_paths:
             return
+
+        current_timestamp = time.time()
+        pending_memory_events: dict[str, dict[str, Any]] = {}
+        for file_path in file_paths:
+            event_payload: dict[str, Any] = {
+                "path": file_path,
+                "watched": watched,
+                "position_seconds": 0.0 if not watched else None,
+                "timestamp": current_timestamp,
+            }
+            self._record_recent_remote_watch_event(file_path, event_payload)
+            with self._recent_remote_watch_events_lock:
+                self._remote_watch_event_timestamps[file_path] = current_timestamp
+            pending_memory_events[file_path] = {
+                "remote_path": file_path,
+                "resolved_local_path": file_path,
+                "watched": watched,
+                "position_seconds": 0.0 if not watched else None,
+                "last_played_at": current_timestamp,
+            }
+
+        event_lookup = self._build_remote_watch_event_lookup(pending_memory_events)
+        self._apply_remote_watch_events_to_cached_library(event_lookup)
 
         def run_sync() -> None:
             from collections import defaultdict
