@@ -706,6 +706,72 @@ def _merge_existing_database_items(
         )
 
 
+def _overlay_pending_outbox_watch_events(
+    combined_items: dict[str, Any],
+    library_type: str,
+) -> None:
+    """Overlay un-delivered local outbox watch updates onto a fetched agent snapshot."""
+    try:
+        from lan_streamer.db.watch_outbox import get_pending_watch_sync_snapshot
+
+        pending_events = get_pending_watch_sync_snapshot()
+    except Exception:
+        logger.debug("Skipping outbox overlay during remote sync", exc_info=True)
+        return
+
+    if not pending_events:
+        return
+
+    events_by_path: dict[str, dict[str, Any]] = {}
+    for pending_event in pending_events:
+        created_at = float(pending_event.get("created_at") or 0.0)
+        for path_key in (
+            pending_event.get("remote_path"),
+            pending_event.get("local_path"),
+        ):
+            if not path_key:
+                continue
+            existing_event = events_by_path.get(str(path_key))
+            if existing_event is None or created_at >= float(
+                existing_event.get("created_at") or 0.0
+            ):
+                events_by_path[str(path_key)] = pending_event
+
+    if not events_by_path:
+        return
+
+    def _apply_to_record(record: dict[str, Any]) -> None:
+        candidate_paths: list[str] = []
+        if record.get("path"):
+            candidate_paths.append(str(record["path"]))
+        for version in record.get("versions", []) or []:
+            if isinstance(version, dict) and version.get("path"):
+                candidate_paths.append(str(version["path"]))
+        for candidate_path in candidate_paths:
+            matching_event = events_by_path.get(candidate_path)
+            if matching_event is None:
+                continue
+            if matching_event.get("watched") is not None:
+                record["watched"] = bool(matching_event["watched"])
+            if matching_event.get("position_seconds") is not None:
+                record["last_played_position"] = int(matching_event["position_seconds"])
+            record["last_played_at"] = float(matching_event.get("created_at") or 0.0)
+            break
+
+    for item_data in combined_items.values():
+        if not isinstance(item_data, dict):
+            continue
+        if library_type == "movie" or "seasons" not in item_data:
+            _apply_to_record(item_data)
+            continue
+        for season_data in (item_data.get("seasons") or {}).values():
+            if not isinstance(season_data, dict):
+                continue
+            for episode_record in season_data.get("episodes", []):
+                if isinstance(episode_record, dict):
+                    _apply_to_record(episode_record)
+
+
 def _save_synced_library_items(
     database: Any,
     library_name: str,
@@ -851,6 +917,8 @@ def sync_remote_library_from_agent(
             _merge_incoming_agent_items(
                 combined_items, remote_items, merge_key_to_name, library_type
             )
+
+        _overlay_pending_outbox_watch_events(combined_items, library_type)
 
         if is_pure_remote:
             # Pure remote libraries display what the agent knows directly without
