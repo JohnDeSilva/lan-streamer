@@ -40,7 +40,7 @@ export function debounce(func, wait) {
  * Maps UI browse type ("series", "anime", "movie") to API parameters.
  * "series" maps to { library_type: "tv" }, while "anime" maps to { library_type: "anime" }.
  */
-export function buildBrowseParams(browseType, query = "", libraryIdentifier = "", sort = "") {
+export function buildBrowseParams(browseType, query = "", libraryIdentifier = "", sort = "", watchStatus = "") {
     const parameters = {};
     if (browseType === "series") {
         parameters.library_type = "tv";
@@ -55,6 +55,9 @@ export function buildBrowseParams(browseType, query = "", libraryIdentifier = ""
     }
     if (libraryIdentifier) {
         parameters.library_id = libraryIdentifier;
+    }
+    if (watchStatus) {
+        parameters.watch_status = watchStatus;
     }
     return parameters;
 }
