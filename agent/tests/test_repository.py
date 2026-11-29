@@ -1199,3 +1199,31 @@ def test_upsert_series_consolidates_duplicate_folders_by_tmdb_identifier(
         series_rows = session.scalars(select(Series)).all()
         assert len(series_rows) == 1
         assert series_rows[0].watched_count == 1
+
+
+def test_upsert_episodes_avoids_episode_number_unique_constraint_collision(
+    database_engine, agent_config, scanned_series_data
+) -> None:
+    """Re-upserting episodes with colliding episode numbers must not raise IntegrityError."""
+    payload = _tv_library_payload(agent_config, scanned_series_data)
+    with get_session(database_engine) as session:
+        upsert_library(session, payload)
+
+    # Re-scan where Episode 2 (matched by path) now claims episode_number=1
+    # (already held by Episode 1), and a new placeholder also claims episode_number=1.
+    updated = copy.deepcopy(scanned_series_data)
+    season = next(iter(updated["Test Show"]["seasons"].values()))
+    season["episodes"][1]["episode_number"] = 1
+    season["episodes"].append(
+        {
+            "name": "Duplicate Number Placeholder",
+            "episode_number": 1,
+            "path": None,
+            "versions": [],
+        }
+    )
+
+    with get_session(database_engine) as session:
+        stats = upsert_library(session, {**payload, "items": updated})
+        assert stats["series"] == 1
+        assert stats["episodes"] == 3
