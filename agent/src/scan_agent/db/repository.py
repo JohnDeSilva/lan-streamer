@@ -168,12 +168,16 @@ def _apply_episode_fields(
     connection: Session,
     episode: Episode,
     episode_data: dict[str, Any],
+    resolved_episode_number: int | None = None,
 ) -> int:
     """Copy scanner episode fields onto an :class:`Episode` row."""
     episode_path = episode_data.get("path")
-    episode.episode_number = episode_data.get("episode_number") or episode_data.get(
-        "tmdb_number"
-    )
+    if resolved_episode_number is not None:
+        episode.episode_number = resolved_episode_number
+    elif episode.episode_number is None:
+        episode.episode_number = episode_data.get("episode_number") or episode_data.get(
+            "tmdb_number"
+        )
     episode.tmdb_number = episode_data.get("tmdb_number")
     target_name = episode_data.get("tmdb_name") or episode_data.get("name")
     if target_name:
@@ -254,7 +258,7 @@ def _upsert_episodes(
     media_file_count = 0
 
     for episode_data in episodes_data:
-        episode_number = episode_data.get("episode_number") or episode_data.get(
+        desired_number = episode_data.get("episode_number") or episode_data.get(
             "tmdb_number"
         )
         path = episode_data.get("path")
@@ -263,47 +267,69 @@ def _upsert_episodes(
         if path and path in existing_by_path:
             candidate = existing_by_path[path]
         elif (
-            episode_number is not None
-            and episode_number > 0
-            and episode_number in existing_by_number
+            desired_number is not None
+            and desired_number > 0
+            and desired_number in existing_by_number
         ):
-            candidate = existing_by_number[episode_number]
+            candidate = existing_by_number[desired_number]
 
         if candidate is None:
+            resolved_number = desired_number
             if (
-                episode_number is None
-                or episode_number <= 0
-                or episode_number in used_numbers
+                resolved_number is None
+                or resolved_number <= 0
+                or resolved_number in used_numbers
             ):
                 next_num = 1
                 while next_num in used_numbers:
                     next_num += 1
-                episode_number = next_num
+                resolved_number = next_num
 
-            candidate = Episode(season_id=season.id, episode_number=episode_number)
+            candidate = Episode(season_id=season.id, episode_number=resolved_number)
             connection.add(candidate)
             connection.flush()
             season.episodes.append(candidate)
             existing_by_id[candidate.id] = candidate
-        elif (
-            episode_number is not None
-            and episode_number > 0
-            and (candidate.episode_number is None or candidate.episode_number <= 0)
-            and (
-                episode_number not in used_numbers
-                or candidate.episode_number == episode_number
-            )
-        ):
-            candidate.episode_number = episode_number
+        else:
+            current_number = candidate.episode_number
+            if (
+                desired_number is not None
+                and desired_number > 0
+                and (
+                    desired_number == current_number
+                    or desired_number not in used_numbers
+                )
+            ):
+                resolved_number = desired_number
+                if (
+                    current_number is not None
+                    and current_number > 0
+                    and current_number != resolved_number
+                ):
+                    used_numbers.discard(current_number)
+                    if existing_by_number.get(current_number) is candidate:
+                        existing_by_number.pop(current_number, None)
+            elif current_number is not None and current_number > 0:
+                resolved_number = current_number
+            else:
+                next_num = 1
+                while next_num in used_numbers:
+                    next_num += 1
+                resolved_number = next_num
 
-        if candidate.episode_number is not None and candidate.episode_number > 0:
-            used_numbers.add(candidate.episode_number)
-            existing_by_number[candidate.episode_number] = candidate
+        if resolved_number is not None and resolved_number > 0:
+            used_numbers.add(resolved_number)
+            existing_by_number[resolved_number] = candidate
         if path:
             existing_by_path[path] = candidate
 
         processed_episode_ids.add(candidate.id)
-        media_file_count += _apply_episode_fields(connection, candidate, episode_data)
+        media_file_count += _apply_episode_fields(
+            connection,
+            candidate,
+            episode_data,
+            resolved_episode_number=resolved_number,
+        )
 
     stale_episodes = [
         episode
