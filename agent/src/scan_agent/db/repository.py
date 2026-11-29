@@ -329,6 +329,7 @@ def _upsert_episodes(
 def _merge_season_episodes(
     existing_episodes: list[dict[str, Any]],
     incoming_episodes: list[dict[str, Any]],
+    preserve_watched: bool = False,
 ) -> list[dict[str, Any]]:
     """Merge episodes from multiple representations of the same season number."""
     merged_episodes: list[dict[str, Any]] = []
@@ -347,10 +348,27 @@ def _merge_season_episodes(
             target = episodes_by_path[path]
 
         if target is not None:
+            target_last_played = target.get("last_played_at") or 0
+            incoming_last_played = item_copy.get("last_played_at") or 0
             for key, val in item_copy.items():
-                if val is not None and (
-                    target.get(key) is None
-                    or key in ("watched", "last_played_at", "last_played_position")
+                if val is None:
+                    continue
+                if preserve_watched and key == "watched":
+                    if val or incoming_last_played > target_last_played:
+                        target["watched"] = val
+                elif preserve_watched and key in (
+                    "last_played_at",
+                    "last_played_position",
+                ):
+                    if (
+                        target.get(key) is None
+                        or incoming_last_played >= target_last_played
+                    ):
+                        target[key] = val
+                elif target.get(key) is None or key in (
+                    "watched",
+                    "last_played_at",
+                    "last_played_position",
                 ):
                     target[key] = val
             existing_versions = target.get("versions") or []
@@ -627,9 +645,9 @@ def _series_has_episode_files(series_data: dict[str, Any]) -> bool:
 def _consolidate_series_items_by_tmdb(
     items: dict[str, Any],
 ) -> dict[str, Any]:
-    """Merge series entries in *items* that share the same non-empty ``tmdb_id``."""
+    """Merge series entries in *items* that share the same non-empty TMDB identifier."""
     consolidated: dict[str, Any] = {}
-    primary_by_tmdb: dict[Any, str] = {}
+    primary_by_tmdb: dict[str, str] = {}
 
     for folder_name, series_data in items.items():
         if not isinstance(series_data, dict) or not _series_has_episode_files(
@@ -638,7 +656,14 @@ def _consolidate_series_items_by_tmdb(
             consolidated[folder_name] = series_data
             continue
 
-        tmdb_identifier = (series_data.get("metadata") or {}).get("tmdb_id")
+        metadata = series_data.get("metadata") or {}
+        raw_tmdb_identifier = (
+            metadata.get("tmdb_identifier")
+            or metadata.get("tmdb_id")
+            or series_data.get("tmdb_identifier")
+            or series_data.get("tmdb_id")
+        )
+        tmdb_identifier = str(raw_tmdb_identifier).strip() if raw_tmdb_identifier else ""
         if not tmdb_identifier or tmdb_identifier not in primary_by_tmdb:
             if tmdb_identifier:
                 primary_by_tmdb[tmdb_identifier] = folder_name
@@ -672,23 +697,11 @@ def _consolidate_series_items_by_tmdb(
                     "episodes": list(incoming_season.get("episodes", [])),
                 }
             else:
-                target_episodes = list(target_seasons[season_name].get("episodes", []))
-                seen_paths = {
-                    episode.get("path")
-                    for episode in target_episodes
-                    if isinstance(episode, dict) and episode.get("path")
-                }
-                for episode in incoming_season.get("episodes", []):
-                    if (
-                        isinstance(episode, dict)
-                        and episode.get("path")
-                        and episode.get("path") in seen_paths
-                    ):
-                        continue
-                    target_episodes.append(episode)
-                    if isinstance(episode, dict) and episode.get("path"):
-                        seen_paths.add(episode["path"])
-                target_seasons[season_name]["episodes"] = target_episodes
+                target_seasons[season_name]["episodes"] = _merge_season_episodes(
+                    target_seasons[season_name].get("episodes", []),
+                    incoming_season.get("episodes", []),
+                    preserve_watched=True,
+                )
 
     return consolidated
 
@@ -1296,6 +1309,62 @@ def _find_live_episode(
     return None
 
 
+def _index_live_episodes_by_path(
+    live_items: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """Index all live episode dicts by primary and version file paths."""
+    by_path: dict[str, dict[str, Any]] = {}
+    for live_item in live_items.values():
+        if not isinstance(live_item, dict):
+            continue
+        for live_season in (live_item.get("seasons") or {}).values():
+            if not isinstance(live_season, dict):
+                continue
+            for live_episode in live_season.get("episodes", []):
+                if not isinstance(live_episode, dict):
+                    continue
+                primary_path = live_episode.get("path")
+                if primary_path:
+                    by_path[str(primary_path)] = live_episode
+                for version in live_episode.get("versions", []) or []:
+                    if isinstance(version, dict) and version.get("path"):
+                        by_path[str(version["path"])] = live_episode
+    return by_path
+
+
+def _index_live_movies_by_path(
+    live_items: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """Index all live movie dicts by primary and version file paths."""
+    by_path: dict[str, dict[str, Any]] = {}
+    for live_item in live_items.values():
+        if not isinstance(live_item, dict) or "seasons" in live_item:
+            continue
+        primary_path = live_item.get("path")
+        if primary_path:
+            by_path[str(primary_path)] = live_item
+        for version in live_item.get("versions", []) or []:
+            if isinstance(version, dict) and version.get("path"):
+                by_path[str(version["path"])] = live_item
+    return by_path
+
+
+def _find_live_item_by_paths(
+    scanned_item: dict[str, Any],
+    by_path: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Locate a live item dict matching *scanned_item* by primary or version path."""
+    scanned_path = scanned_item.get("path")
+    if scanned_path and str(scanned_path) in by_path:
+        return by_path[str(scanned_path)]
+    for version in scanned_item.get("versions", []) or []:
+        if isinstance(version, dict) and version.get("path"):
+            version_path = str(version["path"])
+            if version_path in by_path:
+                return by_path[version_path]
+    return None
+
+
 def preserve_live_watch_state(
     connection: Session,
     library: Library,
@@ -1309,29 +1378,45 @@ def preserve_live_watch_state(
     are never clobbered by (possibly stale) scan output.
     """
     live_items = load_library_dict(connection, library.id)
+    live_episodes_by_path = _index_live_episodes_by_path(live_items)
+    live_movies_by_path = _index_live_movies_by_path(live_items)
+
     for folder_name, item_data in scan_result.items():
         if not isinstance(item_data, dict):
             continue
         live_item = live_items.get(folder_name)
-        if not isinstance(live_item, dict):
-            continue
-        if "seasons" in live_item:
-            live_seasons = live_item.get("seasons", {})
+        if "seasons" in item_data:
+            live_seasons = (
+                live_item.get("seasons", {}) if isinstance(live_item, dict) else {}
+            )
             for season_name, season_data in item_data.get("seasons", {}).items():
                 if not isinstance(season_data, dict):
                     continue
                 live_season = live_seasons.get(season_name)
-                if not isinstance(live_season, dict):
-                    continue
-                live_episodes = live_season.get("episodes", [])
+                live_episodes = (
+                    live_season.get("episodes", [])
+                    if isinstance(live_season, dict)
+                    else []
+                )
                 for scanned_episode in season_data.get("episodes", []):
                     if not isinstance(scanned_episode, dict):
                         continue
-                    live_episode = _find_live_episode(scanned_episode, live_episodes)
+                    live_episode = (
+                        _find_live_episode(scanned_episode, live_episodes)
+                        if live_episodes
+                        else None
+                    )
+                    if live_episode is None:
+                        live_episode = _find_live_item_by_paths(
+                            scanned_episode, live_episodes_by_path
+                        )
                     if live_episode is not None:
                         _overlay_watch_fields(scanned_episode, live_episode)
         else:
-            _overlay_watch_fields(item_data, live_item)
+            if not isinstance(live_item, dict):
+                live_item = _find_live_item_by_paths(item_data, live_movies_by_path)
+            if isinstance(live_item, dict):
+                _overlay_watch_fields(item_data, live_item)
 
 
 def _movie_to_scanner_dict(movie: Movie) -> dict[str, Any]:
@@ -1488,6 +1573,13 @@ def _apply_episode_watch_event(
         elif target_episode.watched is False or event in ("complete", "unwatched"):
             target_episode.resume_position_seconds = 0.0
         _recount_episode_watched(connection, target_episode)
+    else:
+        logger.warning(
+            "Watch event did not match any episode (media_id=%s, path=%s, event=%s)",
+            media_identifier,
+            path,
+            event,
+        )
     return media_identifier, target_episode
 
 
@@ -1528,6 +1620,13 @@ def _apply_movie_watch_event(
             target_movie.resume_position_seconds = position_seconds
         elif target_movie.watched is False or event in ("complete", "unwatched"):
             target_movie.resume_position_seconds = 0.0
+    else:
+        logger.warning(
+            "Watch event did not match any movie (media_id=%s, path=%s, event=%s)",
+            media_identifier,
+            path,
+            event,
+        )
     return media_identifier, target_movie
 
 
