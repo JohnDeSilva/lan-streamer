@@ -262,3 +262,46 @@ def test_consolidate_movies() -> None:
     paths = [v["path"] for v in movie["versions"]]
     assert "/movies1/inception.mkv" in paths
     assert "/movies2/inception_4k.mkv" in paths
+
+
+def test_consolidate_series_merges_same_name_even_when_tmdb_differs() -> None:
+    """Same-named series across libraries must merge rather than overwrite if one lacks TMDB ID."""
+    lib1_data = {
+        "Yellowjackets": {
+            "tmdb_identifier": "114621",
+            "seasons": {
+                "Season 1": {
+                    "episodes": [
+                        {
+                            "episode_number": 1,
+                            "path": "/tv1/Yellowjackets/S01E01.mkv",
+                            "versions": [{"path": "/tv1/Yellowjackets/S01E01.mkv"}],
+                        }
+                    ]
+                }
+            },
+        }
+    }
+    lib2_data = {
+        "Yellowjackets": {
+            "seasons": {
+                "Season 2": {
+                    "episodes": [
+                        {
+                            "episode_number": 1,
+                            "path": "/tv2/Yellowjackets/S02E01.mkv",
+                            "versions": [{"path": "/tv2/Yellowjackets/S02E01.mkv"}],
+                        }
+                    ]
+                }
+            },
+        }
+    }
+
+    consolidated = consolidate_library_data(
+        [("Lib 1", lib1_data), ("Lib 2", lib2_data)]
+    )
+    assert "Yellowjackets" in consolidated
+    seasons = consolidated["Yellowjackets"]["seasons"]
+    assert "Season 1" in seasons
+    assert "Season 2" in seasons

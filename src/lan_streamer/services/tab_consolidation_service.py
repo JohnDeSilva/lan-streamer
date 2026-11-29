@@ -170,6 +170,17 @@ def consolidate_library_data(
                         library_name,
                         primary_name,
                     )
+                elif item_name in consolidated_items:
+                    existing_series = consolidated_items[item_name]
+                    merged_series = merge_series_data(existing_series, item_data)
+                    origin_libraries = list(
+                        existing_series.get("_origin_libraries", [])
+                    )
+                    if library_name not in origin_libraries:
+                        origin_libraries.append(library_name)
+                    merged_series["_origin_libraries"] = origin_libraries
+                    consolidated_items[item_name] = merged_series
+                    key_to_item_name[deduplication_key] = item_name
                 else:
                     new_series = dict(item_data)
                     new_series["_origin_libraries"] = [library_name]

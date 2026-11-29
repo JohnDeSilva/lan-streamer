@@ -874,10 +874,12 @@ class Controller(QObject):
 
                 for season_data in series_data.get("seasons", {}).values():
                     for episode_record in season_data.get("episodes", []):
-                        # Only count episodes that have a local file path.
-                        # Placeholder/missing episodes (path=None) are stored in the
-                        # DB for display purposes but do not contribute to progress.
-                        if not episode_record.get("path"):
+                        # Only count episodes that have a local/remote file path or version.
+                        # Placeholder/missing episodes (path=None, no versions) are stored in
+                        # the DB for display purposes but do not contribute to progress.
+                        if not (
+                            episode_record.get("path") or episode_record.get("versions")
+                        ):
                             continue
                         total_episodes += 1
                         if episode_record.get("watched"):
