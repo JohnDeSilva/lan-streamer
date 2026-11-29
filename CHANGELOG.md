@@ -1,3 +1,69 @@
+## v0.65.0 (2026-11-29)
+
+### Feat
+
+- **sync**: add persistent SQLite outbox queue for remote watch sync
+
+### Fix
+
+- **ui**: preserve series with version-only episodes and merge duplicate folder names
+- **controller**: route watch updates through outbox and prevent sync overwrites
+- **agent**: publish watch SSE events post-commit and report unmatched paths
+
+### Refactor
+
+- **sync**: dispatch single outbox event via record_watch_event
+
+## v0.64.2 (2026-11-29)
+
+### Fix
+
+- Add watch status filter to agent browse page and API
+- Prevent episode_number unique constraint collisions during agent upsert
+- remote watch-state reversion and duplicate TMDB series folders
+
+## v0.64.1 (2026-11-28)
+
+### Fix
+
+- **agent**: skip unaired episodes when marking season or series watched
+- **agent**: prevent browser caching of static SPA assets
+- **agent**: preserve and display episode files in series detail popup
+
+### Perf
+
+- **desktop**: cache and reuse remote agent posters across syncs
+
+## v0.64.0 (2026-11-28)
+
+### Feat
+
+- **scanner**: fall back to date_added for missing air_date and backfill existing records
+
+### Fix
+
+- **scanner**: replace stand-in air_date when TMDB air_date becomes available
+- **playback**: make VLC deinterlace, scaling, and loop-filter settings configurable
+- **dev-dependency**: bump mypy from 2.4.0 to 2.4.1
+
+## v0.63.1 (2026-11-26)
+
+### Fix
+
+- **ui**: handle None metadata fields when building library grid
+
+## v0.63.0 (2026-11-26)
+
+### Feat
+
+- **ui**: support remote folder browsing and multi-folder media sources
+
+### Fix
+
+- clean up remote folder browser workers and satisfy lint checks
+- **agent**: bake version into Docker image and disable static asset caching
+- **agent**: define .hidden CSS and fix MyAnimeList auth link and popup navigation
+
 ## v0.65.0rc0-1 (2026-11-29)
 
 ### Feat
