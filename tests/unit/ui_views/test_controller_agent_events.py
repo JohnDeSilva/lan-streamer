@@ -484,7 +484,7 @@ def test_desktop_watch_toggle_preserved_across_in_flight_remote_sync(
     test_controller._config.libraries["Remote TV"] = {
         "type": "tv",
         "management_type": "remote",
-        "sources": [{"type": "agent", "agent_url": "http://agent.local:8800"}],
+        "sources": [{"type": "agent", "agent_url": "http://example.invalid:8800"}],
     }
     remote_episode_path = "/remote/tv/Show Alpha/S01E01.mkv"
 
