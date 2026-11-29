@@ -1894,3 +1894,101 @@ def test_scan_finished_includes_libraries(
             select(Library).where(Library.name == "TV Shows")
         ).one()
     assert library_row.id in payload["library_ids"]
+
+
+def test_browse_watch_status_filter_for_series_and_movies(
+    api_app: FastAPI, api_client: TestClient
+) -> None:
+    """Browse endpoints must filter series and movies by watch_status."""
+    api_client.post("/api/v1/scan", json={"pass_number": 1})
+    _wait_for_idle(api_app)
+
+    series_list = api_client.get("/api/v1/library/series").json()
+    assert len(series_list) >= 1
+    first_series = series_list[0]
+    episodes = first_series["seasons"][0]["episodes"]
+    assert len(episodes) >= 2
+
+    # Initially unwatched
+    assert (
+        len(api_client.get("/api/v1/library/series?watch_status=unwatched").json())
+        == 1
+    )
+    assert (
+        len(api_client.get("/api/v1/library/series?watch_status=in_progress").json())
+        == 0
+    )
+    assert (
+        len(api_client.get("/api/v1/library/series?watch_status=watched").json()) == 0
+    )
+
+    # Mark one episode watched -> in_progress
+    api_client.post(
+        "/api/v1/watch/events",
+        json={
+            "media_type": "episode",
+            "media_id": episodes[0]["id"],
+            "event": "complete",
+            "watched": True,
+        },
+    )
+    assert (
+        len(api_client.get("/api/v1/library/series?watch_status=in_progress").json())
+        == 1
+    )
+    assert (
+        len(api_client.get("/api/v1/library/series?watch_status=unwatched").json())
+        == 0
+    )
+
+    # Mark entire series watched -> watched
+    api_client.post(
+        "/api/v1/watch/events",
+        json={
+            "media_type": "series",
+            "media_id": first_series["id"],
+            "event": "complete",
+            "watched": True,
+        },
+    )
+    assert (
+        len(api_client.get("/api/v1/library/series?watch_status=watched").json()) == 1
+    )
+    assert (
+        len(api_client.get("/api/v1/library/series?watch_status=in_progress").json())
+        == 0
+    )
+
+    # Movies: unwatched -> in_progress -> watched
+    movies_list = api_client.get("/api/v1/library/movies").json()
+    assert len(movies_list) >= 1
+    movie_id = movies_list[0]["id"]
+    assert (
+        len(api_client.get("/api/v1/library/movies?watch_status=unwatched").json())
+        == 1
+    )
+    api_client.post(
+        "/api/v1/watch/events",
+        json={
+            "media_type": "movie",
+            "media_id": movie_id,
+            "event": "stop",
+            "position_seconds": 120.0,
+        },
+    )
+    assert (
+        len(api_client.get("/api/v1/library/movies?watch_status=in_progress").json())
+        == 1
+    )
+    api_client.post(
+        "/api/v1/watch/events",
+        json={
+            "media_type": "movie",
+            "media_id": movie_id,
+            "event": "complete",
+            "watched": True,
+        },
+    )
+    assert (
+        len(api_client.get("/api/v1/library/movies?watch_status=watched").json()) == 1
+    )

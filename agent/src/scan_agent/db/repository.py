@@ -895,16 +895,37 @@ def upsert_series_scan(
     }
 
 
+def _matches_series_watch_status(series: Series, watch_status: str) -> bool:
+    """Return True when *series* satisfies the requested *watch_status* filter."""
+    aired_episodes = [
+        episode
+        for season in series.seasons
+        for episode in season.episodes
+        if not _is_episode_unaired(episode)
+    ]
+    total_episodes = len(aired_episodes)
+    watched_episodes = sum(1 for episode in aired_episodes if episode.watched)
+    if watch_status == "watched":
+        return total_episodes > 0 and watched_episodes >= total_episodes
+    if watch_status == "in_progress":
+        return 0 < watched_episodes < total_episodes
+    if watch_status == "unwatched":
+        return watched_episodes == 0
+    return True
+
+
 def list_series(
     connection: Session,
     library_identifier: str | int | None = None,
     library_type: str | None = None,
     query: str | None = None,
     sort: str | None = None,
+    watch_status: str | None = None,
 ) -> list[dict[str, Any]]:
     """List series as plain dicts, optionally filtered and sorted.
 
     *sort* is one of ``"name"`` (default), ``"date_added"`` or ``"year"``.
+    *watch_status* is one of ``"watched"``, ``"in_progress"``, or ``"unwatched"``.
     """
     statement = (
         select(Series)
@@ -942,7 +963,14 @@ def list_series(
         "year": Series.year,
     }.get(sort or "name", Series.name)
     statement = statement.order_by(sort_column)
-    return [series_to_dict(series) for series in connection.scalars(statement).all()]
+    series_rows = connection.scalars(statement).all()
+    if watch_status:
+        series_rows = [
+            series
+            for series in series_rows
+            if _matches_series_watch_status(series, watch_status)
+        ]
+    return [series_to_dict(series) for series in series_rows]
 
 
 def get_series(connection: Session, series_identifier: int) -> dict[str, Any] | None:
@@ -1054,6 +1082,7 @@ def list_movies(
     library_identifier: str | int | None = None,
     query: str | None = None,
     sort: str | None = None,
+    watch_status: str | None = None,
 ) -> list[dict[str, Any]]:
     """List movies as plain dicts, optionally filtered and sorted."""
     statement = select(Movie)
@@ -1066,6 +1095,26 @@ def list_movies(
         pattern = f"%{query}%"
         statement = statement.where(
             or_(Movie.name.ilike(pattern), Movie.folder_name.ilike(pattern))
+        )
+    if watch_status == "watched":
+        statement = statement.where(Movie.watched.is_(True))
+    elif watch_status == "in_progress":
+        statement = statement.where(
+            and_(
+                Movie.watched.is_(False),
+                Movie.resume_position_seconds.isnot(None),
+                Movie.resume_position_seconds > 0,
+            )
+        )
+    elif watch_status == "unwatched":
+        statement = statement.where(
+            and_(
+                Movie.watched.is_(False),
+                or_(
+                    Movie.resume_position_seconds.is_(None),
+                    Movie.resume_position_seconds <= 0,
+                ),
+            )
         )
     sort_column = {
         "name": Movie.name,
