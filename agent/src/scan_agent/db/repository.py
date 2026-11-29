@@ -1263,9 +1263,18 @@ def load_library_dict(
             .selectinload(Episode.media_files)
         )
     ).all()
-    return {
-        series.folder_name: _series_to_scanner_dict(series) for series in series_rows
-    }
+    from lan_streamer.scanner.core import merge_series_data
+
+    exported_series: dict[str, Any] = {}
+    for series in series_rows:
+        series_dict = _series_to_scanner_dict(series)
+        if series.folder_name in exported_series:
+            exported_series[series.folder_name] = merge_series_data(
+                exported_series[series.folder_name], series_dict
+            )
+        else:
+            exported_series[series.folder_name] = series_dict
+    return exported_series
 
 
 def _series_to_scanner_dict(series: Series) -> dict[str, Any]:
