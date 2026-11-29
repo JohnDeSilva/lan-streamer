@@ -1831,6 +1831,11 @@ def test_find_agent_sources_and_remotes_for_path_ignores_unrelated_paths(
         "/mnt/media/Show/S01E01.mkv"
     ) == [("http://127.0.0.1:8800", "/mnt/media/Show/S01E01.mkv")]
 
+    # Multi-root remote path outside mount_mappings falls back to raw path
+    assert mock_controller._find_agent_sources_and_remotes_for_path(
+        "/mnt/anime/Show/S01E01.mkv"
+    ) == [("http://127.0.0.1:8800", "/mnt/anime/Show/S01E01.mkv")]
+
 
 def test_update_playback_position_matches_with_mount_mapping_fallback(
     mock_controller,

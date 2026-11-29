@@ -1097,3 +1097,105 @@ def test_mark_season_and_series_watched_skips_unaired_episodes(
         assert future_episode.watched is False
         assert tba_episode.watched is False
         assert get_watch_state(session, "series", series.id)["watched"] is True
+
+
+def test_preserve_live_watch_state_matches_by_path_when_folder_or_season_differs(
+    database_engine, agent_config, scanned_series_data
+) -> None:
+    """Rescans with consolidated folders or renamed seasons still preserve watched state."""
+    payload = _tv_library_payload(agent_config, scanned_series_data)
+    with get_session(database_engine) as session:
+        upsert_library(session, payload)
+        library_row = get_library(session, agent_config.libraries["tv"]["name"])
+        assert library_row is not None
+        episode_row = session.scalars(
+            select(Episode).where(Episode.episode_number == 1)
+        ).first()
+        assert episode_row is not None
+        episode_row.watched = True
+        episode_row.last_played_at = 1735743845.0
+        episode_row.resume_position_seconds = 75.0
+        session.commit()
+
+    # Simulate a scan where the series folder key and season key differ from DB.
+    original_series = copy.deepcopy(scanned_series_data["Test Show"])
+    original_season_key = next(iter(original_series["seasons"]))
+    original_season = original_series["seasons"].pop(original_season_key)
+    for episode in original_season["episodes"]:
+        episode["watched"] = False
+        episode["last_played_position"] = 0
+    original_series["seasons"]["Season 01"] = original_season
+    rescan_result = {"Test Show (2024)": original_series}
+
+    with get_session(database_engine) as session:
+        library_row = get_library(session, agent_config.libraries["tv"]["name"])
+        assert library_row is not None
+        preserve_live_watch_state(session, library_row, rescan_result)
+
+    preserved_episode = next(
+        episode
+        for episode in rescan_result["Test Show (2024)"]["seasons"]["Season 01"][
+            "episodes"
+        ]
+        if episode.get("episode_number") == 1
+    )
+    assert preserved_episode["watched"] is True
+    assert preserved_episode["last_played_position"] == 75.0
+    assert preserved_episode["last_played_at"] == 1735743845.0
+
+
+def test_upsert_series_consolidates_duplicate_folders_by_tmdb_identifier(
+    database_engine, agent_config, scanned_series_data
+) -> None:
+    """Duplicate folders sharing a tmdb_identifier must merge into one series."""
+    first_folder = copy.deepcopy(scanned_series_data["Test Show"])
+    first_folder["metadata"]["tmdb_identifier"] = "12345"
+    first_season = next(iter(first_folder["seasons"].values()))
+    first_season["episodes"][0]["watched"] = True
+
+    second_folder = copy.deepcopy(scanned_series_data["Test Show"])
+    second_folder["path"] = "/media/tv/Test Show (2024)"
+    second_folder["metadata"]["tmdb_identifier"] = "12345"
+    second_season = next(iter(second_folder["seasons"].values()))
+    second_season["episodes"] = [
+        {
+            "name": "Episode 1",
+            "episode_number": 1,
+            "watched": False,
+            "path": "/media/tv/Test Show (2024)/Season 1/S01E01.mkv",
+            "versions": [
+                {
+                    "path": "/media/tv/Test Show (2024)/Season 1/S01E01.mkv",
+                    "video_codec": "hevc",
+                    "resolution": "1920x1080",
+                }
+            ],
+        },
+        {
+            "name": "Episode 3",
+            "episode_number": 3,
+            "path": "/media/tv/Test Show (2024)/Season 1/S01E03.mkv",
+            "versions": [
+                {
+                    "path": "/media/tv/Test Show (2024)/Season 1/S01E03.mkv",
+                    "video_codec": "hevc",
+                    "resolution": "1920x1080",
+                }
+            ],
+        },
+    ]
+
+    payload = _tv_library_payload(
+        agent_config,
+        {
+            "Test Show": first_folder,
+            "Test Show (2024)": second_folder,
+        },
+    )
+    with get_session(database_engine) as session:
+        stats = upsert_library(session, payload)
+        assert stats["series"] == 1
+        assert stats["episodes"] == 3
+        series_rows = session.scalars(select(Series)).all()
+        assert len(series_rows) == 1
+        assert series_rows[0].watched_count == 1
