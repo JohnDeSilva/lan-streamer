@@ -674,9 +674,100 @@ def test_watch_events_bulk_sync(api_app: FastAPI, api_client: TestClient) -> Non
     )
     assert sync_response.status_code == 200
     assert sync_response.json()["updated_count"] == 1
+    assert sync_response.json()["unmatched_paths"] == []
     state = api_client.get(f"/api/v1/watch/episode/{episode_id}/state").json()
     assert state["watched"] is True
     assert state["position_seconds"] == 500.0
+
+
+def test_watch_event_and_sync_report_unmatched_paths_without_publishing(
+    api_app: FastAPI, api_client: TestClient
+) -> None:
+    api_client.post("/api/v1/scan", json={"library_id": "tv", "pass_number": 1})
+    _wait_for_idle(api_app)
+    published_events: list[tuple[str, dict[str, Any]]] = []
+    original_publish = api_app.state.progress_broker.publish
+
+    def capture_publish(event_name: str, data: dict[str, Any]) -> None:
+        published_events.append((event_name, data))
+        original_publish(event_name, data)
+
+    api_app.state.progress_broker.publish = capture_publish  # type: ignore[method-assign]
+    try:
+        single_response = api_client.post(
+            "/api/v1/watch/events",
+            json={
+                "media_type": "episode",
+                "path": "/nonexistent/path/episode.mkv",
+                "event": "complete",
+                "watched": True,
+            },
+        )
+        assert single_response.status_code == 201
+        assert single_response.json()["matched"] is False
+        assert single_response.json()["media_id"] == 0
+
+        sync_response = api_client.post(
+            "/api/v1/watch/sync",
+            json=[
+                {
+                    "media_type": "episode",
+                    "path": "/nonexistent/path/episode.mkv",
+                    "event": "complete",
+                    "watched": True,
+                }
+            ],
+        )
+        assert sync_response.status_code == 200
+        assert sync_response.json()["updated_count"] == 0
+        assert sync_response.json()["unmatched_paths"] == [
+            "/nonexistent/path/episode.mkv"
+        ]
+        assert not [event for event in published_events if event[0] == "watch.updated"]
+    finally:
+        api_app.state.progress_broker.publish = original_publish  # type: ignore[method-assign]
+
+
+def test_watch_event_publishes_sse_after_database_commit(
+    api_app: FastAPI, api_client: TestClient
+) -> None:
+    from scan_agent.db.connection import get_session
+    from scan_agent.db.repository import get_watch_state
+
+    api_client.post("/api/v1/scan", json={"library_id": "tv", "pass_number": 1})
+    _wait_for_idle(api_app)
+    episode = api_client.get("/api/v1/library/series").json()[0]["seasons"][0][
+        "episodes"
+    ][0]
+    episode_id = episode["id"]
+    observed_watched_on_publish: list[bool] = []
+    original_publish = api_app.state.progress_broker.publish
+
+    def verify_committed_publish(event_name: str, data: dict[str, Any]) -> None:
+        if event_name == "watch.updated":
+            with get_session(api_app.state.engine) as check_session:
+                observed_watched_on_publish.append(
+                    bool(
+                        get_watch_state(check_session, "episode", episode_id)["watched"]
+                    )
+                )
+        original_publish(event_name, data)
+
+    api_app.state.progress_broker.publish = verify_committed_publish  # type: ignore[method-assign]
+    try:
+        response = api_client.post(
+            "/api/v1/watch/events",
+            json={
+                "media_type": "episode",
+                "media_id": episode_id,
+                "event": "complete",
+                "watched": True,
+            },
+        )
+        assert response.status_code == 201
+        assert observed_watched_on_publish == [True]
+    finally:
+        api_app.state.progress_broker.publish = original_publish  # type: ignore[method-assign]
 
 
 def test_watch_event_clears_resume_position_on_unwatched_and_complete(
