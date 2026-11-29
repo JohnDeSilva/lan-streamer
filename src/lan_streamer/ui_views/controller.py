@@ -337,8 +337,28 @@ class Controller(QObject):
                         payload, url
                     )
                 )
+                worker.connection_status_changed.connect(
+                    self._on_agent_connection_status_changed
+                )
                 self.agent_event_listeners[agent_url] = worker
                 worker.start()
+
+        from lan_streamer.services.watch_outbox_service import watch_outbox_service
+
+        watch_outbox_service.trigger_drain_all(self.async_task_manager)
+
+    def _on_agent_connection_status_changed(
+        self, agent_url: str, connected: bool
+    ) -> None:
+        """Drain pending watch-sync outbox events when an agent reconnects."""
+        if not connected:
+            return
+        from lan_streamer.services.watch_outbox_service import watch_outbox_service
+
+        logger.debug(
+            "Agent '%s' SSE connected; draining pending watch-sync outbox", agent_url
+        )
+        watch_outbox_service.trigger_drain_all(self.async_task_manager)
 
     def stop_agent_event_listeners(self) -> None:
         """Stop all background SSE event listeners."""
@@ -654,6 +674,13 @@ class Controller(QObject):
                     self._remote_library_memory_cache[library_name] = result[
                         "items_data"
                     ]
+                    if self._is_pure_remote_library(library_name):
+                        # Re-apply recent in-memory watch events BEFORE reloading
+                        # the UI tab so a stale agent snapshot cannot flash old
+                        # unwatched state on screen.
+                        self._reapply_recent_remote_watch_events(
+                            library_name=library_name
+                        )
                 if isinstance(result.get("detected_mount_mappings"), dict):
                     self._apply_detected_mount_mappings(
                         library_name, result["detected_mount_mappings"]
@@ -1131,45 +1158,37 @@ class Controller(QObject):
         target_libraries: list[str] | None = None,
         media_type: str = "episode",
     ) -> None:
-        """Asynchronously dispatch playback position update to relevant remote scan agents."""
+        """Asynchronously enqueue and dispatch playback position update to remote scan agents."""
         if file_path in self._pending_position_sync_tasks:
             previous_task = self._pending_position_sync_tasks.pop(file_path)
             if hasattr(previous_task, "done") and not previous_task.done():
                 previous_task.cancel()
 
-        def run_sync() -> None:
-            import requests
+        current_timestamp = time.time()
 
-            from lan_streamer.services.scan_agent_client import (
-                ScanAgentConnectionError,
-                scan_agent_client,
-            )
+        def run_sync() -> None:
+            from lan_streamer.db.watch_outbox import enqueue_watch_sync_events
+            from lan_streamer.services.watch_outbox_service import watch_outbox_service
 
             agent_targets = self._find_agent_sources_and_remotes_for_path(
                 file_path, target_libraries
             )
-            for agent_url, remote_path in agent_targets:
-                try:
-                    scan_agent_client.record_watch_event(
-                        agent_url=agent_url,
-                        media_type=media_type,
-                        path=remote_path,
-                        event="stop",
-                        position_seconds=float(position_seconds),
-                    )
-                except (
-                    ScanAgentConnectionError,
-                    requests.RequestException,
-                    OSError,
-                    ValueError,
-                    KeyError,
-                ) as sync_error:
-                    logger.debug(
-                        "Failed syncing playback position to agent '%s' for '%s': %s",
-                        agent_url,
-                        file_path,
-                        sync_error,
-                    )
+            if not agent_targets:
+                return
+            outbox_events = [
+                {
+                    "agent_url": agent_url,
+                    "media_type": media_type,
+                    "remote_path": remote_path,
+                    "local_path": file_path,
+                    "event": "stop",
+                    "position_seconds": float(position_seconds),
+                    "created_at": current_timestamp,
+                }
+                for agent_url, remote_path in agent_targets
+            ]
+            enqueue_watch_sync_events(outbox_events)
+            watch_outbox_service.drain_all_due()
 
         async def run_async_task() -> None:
             from lan_streamer.system.async_utils import run_in_executor
@@ -1327,55 +1346,30 @@ class Controller(QObject):
         self._apply_remote_watch_events_to_cached_library(event_lookup)
 
         def run_sync() -> None:
-            from collections import defaultdict
+            from lan_streamer.db.watch_outbox import enqueue_watch_sync_events
+            from lan_streamer.services.watch_outbox_service import watch_outbox_service
 
-            import requests
-
-            from lan_streamer.services.scan_agent_client import (
-                ScanAgentConnectionError,
-                scan_agent_client,
-            )
-
-            events_by_agent: dict[str, list[dict[str, Any]]] = defaultdict(list)
+            outbox_events: list[dict[str, Any]] = []
             for file_path in file_paths:
                 agent_targets = self._find_agent_sources_and_remotes_for_path(
                     file_path, target_libraries
                 )
                 for agent_url, remote_path in agent_targets:
-                    events_by_agent[agent_url].append(
+                    outbox_events.append(
                         {
+                            "agent_url": agent_url,
                             "media_type": media_type,
-                            "path": remote_path,
+                            "remote_path": remote_path,
+                            "local_path": file_path,
                             "event": "complete" if watched else "unwatched",
                             "watched": watched,
+                            "created_at": current_timestamp,
                         }
                     )
 
-            for agent_url, events in events_by_agent.items():
-                try:
-                    if len(events) > 1:
-                        scan_agent_client.sync_watch_events(agent_url, events)
-                    elif len(events) == 1:
-                        single_event = events[0]
-                        scan_agent_client.record_watch_event(
-                            agent_url=agent_url,
-                            media_type=single_event["media_type"],
-                            path=single_event["path"],
-                            event=single_event["event"],
-                            watched=single_event["watched"],
-                        )
-                except (
-                    ScanAgentConnectionError,
-                    requests.RequestException,
-                    OSError,
-                    ValueError,
-                    KeyError,
-                ) as sync_error:
-                    logger.debug(
-                        "Failed syncing watched status to agent '%s': %s",
-                        agent_url,
-                        sync_error,
-                    )
+            if outbox_events:
+                enqueue_watch_sync_events(outbox_events)
+                watch_outbox_service.drain_all_due()
 
         async def run_async_task() -> None:
             from lan_streamer.system.async_utils import run_in_executor
@@ -2275,12 +2269,23 @@ class Controller(QObject):
             season_name, {}
         )
         affected_paths: list[str] = []
+        seen_paths: set[str] = set()
         for episode_record in season_data.get("episodes", []):
             if episode_record.get("path"):
                 episode_record["watched"] = watched
                 if not watched:
                     episode_record["last_played_position"] = 0
-                affected_paths.append(episode_record["path"])
+                episode_path = str(episode_record["path"])
+                if episode_path not in seen_paths:
+                    seen_paths.add(episode_path)
+                    affected_paths.append(episode_path)
+            for version in episode_record.get("versions", []) or []:
+                version_path = (
+                    version.get("path") if isinstance(version, dict) else None
+                )
+                if version_path and str(version_path) not in seen_paths:
+                    seen_paths.add(str(version_path))
+                    affected_paths.append(str(version_path))
 
         self._cache_series_metrics()
 
@@ -2313,13 +2318,24 @@ class Controller(QObject):
                 )
 
         affected_paths: list[str] = []
+        seen_paths: set[str] = set()
         for season_data in series_data.get("seasons", {}).values():
             for episode_record in season_data.get("episodes", []):
                 if episode_record.get("path"):
                     episode_record["watched"] = watched
                     if not watched:
                         episode_record["last_played_position"] = 0
-                    affected_paths.append(episode_record["path"])
+                    episode_path = str(episode_record["path"])
+                    if episode_path not in seen_paths:
+                        seen_paths.add(episode_path)
+                        affected_paths.append(episode_path)
+                for version in episode_record.get("versions", []) or []:
+                    version_path = (
+                        version.get("path") if isinstance(version, dict) else None
+                    )
+                    if version_path and str(version_path) not in seen_paths:
+                        seen_paths.add(str(version_path))
+                        affected_paths.append(str(version_path))
 
         self._cache_series_metrics()
 

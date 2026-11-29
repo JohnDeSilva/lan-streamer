@@ -1543,3 +1543,148 @@ def test_select_tab_upgrades_in_flight_remote_sync_emit_signal(
     test_controller.select_tab("Remote TV")
 
     assert test_controller._remote_sync_emit_signal["Remote TV"] is True
+
+
+def test_on_remote_sync_finished_reapplies_watch_events_before_ui_reload(
+    test_controller: Controller,
+) -> None:
+    """Pure remote syncs must reconcile recent watch events before reloading cached_library_data."""
+    test_controller._config.libraries["Remote TV"]["management_type"] = "remote"
+    test_controller.current_tab_name = "Remote TV"
+    episode_path = "/remote/media/tv/Show Alpha/S01E01.mkv"
+
+    with patch(
+        "lan_streamer.services.scan_agent_client.scan_agent_client.record_watch_event"
+    ):
+        test_controller._sync_watched_to_agents(
+            [episode_path], watched=True, target_libraries=["Remote TV"]
+        )
+        test_controller.async_task_manager.stop_all()
+
+    stale_snapshot = {
+        "Show Alpha": {
+            "name": "Show Alpha",
+            "seasons": {
+                "Season 1": {
+                    "episodes": [
+                        {
+                            "name": "Episode 1",
+                            "path": episode_path,
+                            "watched": False,
+                            "last_played_at": 10.0,
+                        }
+                    ]
+                }
+            },
+        }
+    }
+
+    with (
+        patch.object(test_controller._config, "load"),
+        patch.object(test_controller, "_drain_remote_sync_queue"),
+    ):
+        test_controller._remote_sync_scheduled.add("Remote TV")
+        test_controller._remote_sync_emit_signal["Remote TV"] = True
+        test_controller._on_remote_sync_finished(
+            {"success": True, "items": 1, "items_data": stale_snapshot}, "Remote TV"
+        )
+        test_controller.async_task_manager.stop_all()
+
+    reloaded_episode = test_controller.cached_library_data["Show Alpha"]["seasons"][
+        "Season 1"
+    ]["episodes"][0]
+    assert reloaded_episode["watched"] is True
+
+
+def test_agent_reconnect_drains_watch_outbox(test_controller: Controller) -> None:
+    with patch(
+        "lan_streamer.services.watch_outbox_service.watch_outbox_service.trigger_drain_all"
+    ) as mock_drain:
+        test_controller._on_agent_connection_status_changed(
+            "http://127.0.0.1:8000", False
+        )
+        mock_drain.assert_not_called()
+
+        test_controller._on_agent_connection_status_changed(
+            "http://127.0.0.1:8000", True
+        )
+        mock_drain.assert_called_once_with(test_controller.async_task_manager)
+
+
+def test_mark_season_and_series_watched_include_version_paths(
+    test_controller: Controller,
+) -> None:
+    test_controller.cached_library_data = {
+        "Show Alpha": {
+            "name": "Show Alpha",
+            "_origin_libraries": ["Remote TV"],
+            "seasons": {
+                "Season 1": {
+                    "episodes": [
+                        {
+                            "name": "Episode 1",
+                            "path": "/local/mount/tv/Show Alpha/S01E01.mkv",
+                            "versions": [
+                                {"path": "/local/mount/tv/Show Alpha/S01E01.mkv"},
+                                {"path": "/local/mount/tv/Show Alpha/S01E01.mp4"},
+                            ],
+                            "watched": False,
+                        }
+                    ]
+                }
+            },
+        }
+    }
+
+    with patch.object(test_controller, "_sync_watched_to_agents") as mock_sync:
+        test_controller.mark_season_watched("Show Alpha", "Season 1", watched=True)
+        season_paths = mock_sync.call_args[0][0]
+        assert "/local/mount/tv/Show Alpha/S01E01.mkv" in season_paths
+        assert "/local/mount/tv/Show Alpha/S01E01.mp4" in season_paths
+
+        mock_sync.reset_mock()
+        test_controller.mark_series_watched("Show Alpha", watched=False)
+        series_paths = mock_sync.call_args[0][0]
+        assert "/local/mount/tv/Show Alpha/S01E01.mkv" in series_paths
+        assert "/local/mount/tv/Show Alpha/S01E01.mp4" in series_paths
+
+
+def test_overlay_pending_outbox_watch_events_protects_remote_snapshot() -> None:
+    from lan_streamer.backend.remote_sync_worker import (
+        _overlay_pending_outbox_watch_events,
+    )
+
+    combined_items = {
+        "Show Alpha": {
+            "seasons": {
+                "Season 1": {
+                    "episodes": [
+                        {
+                            "path": "/remote/tv/Show Alpha/S01E01.mkv",
+                            "watched": False,
+                            "last_played_position": 0,
+                        }
+                    ]
+                }
+            }
+        }
+    }
+    pending = [
+        {
+            "remote_path": "/remote/tv/Show Alpha/S01E01.mkv",
+            "local_path": "/local/mount/tv/Show Alpha/S01E01.mkv",
+            "watched": True,
+            "position_seconds": 120.0,
+            "created_at": 999.0,
+        }
+    ]
+    with patch(
+        "lan_streamer.db.watch_outbox.get_pending_watch_sync_snapshot",
+        return_value=pending,
+    ):
+        _overlay_pending_outbox_watch_events(combined_items, "tv")
+
+    episode = combined_items["Show Alpha"]["seasons"]["Season 1"]["episodes"][0]
+    assert episode["watched"] is True
+    assert episode["last_played_position"] == 120
+    assert episode["last_played_at"] == 999.0
