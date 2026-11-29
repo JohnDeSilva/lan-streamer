@@ -217,7 +217,7 @@ def test_outbox_service_retries_with_backoff_then_succeeds(tmp_path: Path) -> No
     )
 
     with patch(
-        "lan_streamer.services.scan_agent_client.scan_agent_client.sync_watch_events",
+        "lan_streamer.services.scan_agent_client.scan_agent_client.record_watch_event",
         side_effect=ScanAgentConnectionError("offline"),
     ):
         failed_summary = service.drain_all_due(now=100.0)
@@ -226,13 +226,13 @@ def test_outbox_service_retries_with_backoff_then_succeeds(tmp_path: Path) -> No
     assert list_due_agent_urls(now=101.0, session_factory=session_factory) == []
 
     with patch(
-        "lan_streamer.services.scan_agent_client.scan_agent_client.sync_watch_events",
-        return_value={"status": "synced", "updated_count": 1, "unmatched_paths": []},
-    ) as mock_sync:
+        "lan_streamer.services.scan_agent_client.scan_agent_client.record_watch_event",
+        return_value={"status": "recorded", "matched": True},
+    ) as mock_record:
         recovered_summary = service.drain_all_due(now=200.0)
 
     assert recovered_summary == {"http://agent:8080": {"sent": 1, "failed": 0}}
-    mock_sync.assert_called_once()
+    mock_record.assert_called_once()
     assert get_pending_watch_sync_snapshot(session_factory=session_factory) == []
 
 
