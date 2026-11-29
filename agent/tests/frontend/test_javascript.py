@@ -695,7 +695,7 @@ def test_logic_build_browse_params(engine: MiniRacer) -> None:
         """
         seriesParams: buildBrowseParams("series", "Breaking", "1", "name"),
         animeParams: buildBrowseParams("anime", "Frieren", "2", "year_desc"),
-        movieParams: buildBrowseParams("movie", "", "", "date_added"),
+        movieParams: buildBrowseParams("movie", "", "", "date_added", "in_progress"),
         seriesDefaults: buildBrowseParams("series"),
         animeDefaults: buildBrowseParams("anime"),
         movieDefaults: buildBrowseParams("movie"),
@@ -716,6 +716,7 @@ def test_logic_build_browse_params(engine: MiniRacer) -> None:
         },
         "movieParams": {
             "sort": "date_added",
+            "watch_status": "in_progress",
         },
         "seriesDefaults": {
             "library_type": "tv",

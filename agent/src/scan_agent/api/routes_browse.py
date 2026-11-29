@@ -45,12 +45,16 @@ def browse_series(
     library_id: str | None = Query(default=None),
     library_type: str | None = Query(default=None),
     query: str | None = Query(default=None),
+    watch_status: str | None = Query(
+        default=None,
+        pattern="^(watched|in_progress|unwatched)$",
+    ),
     sort: str = Query(
         default="name",
         pattern="^(name|name_desc|date_added|date_added_desc|year|year_desc)$",
     ),
 ) -> list[dict[str, Any]]:
-    """List series, optionally filtered by library, library type, and query text."""
+    """List series, optionally filtered by library, library type, watch status, and query text."""
     sort_column = {
         "name": "name",
         "name_desc": "name",
@@ -66,6 +70,7 @@ def browse_series(
         library_type=library_type,
         query=query,
         sort=sort_column,
+        watch_status=watch_status,
     )
     if sort in ("name_desc", "date_added_desc", "year_desc"):
         results = list(reversed(results))
@@ -136,12 +141,16 @@ def browse_movies(
     session: Session = Depends(get_database_session),
     library_id: str | None = Query(default=None),
     query: str | None = Query(default=None),
+    watch_status: str | None = Query(
+        default=None,
+        pattern="^(watched|in_progress|unwatched)$",
+    ),
     sort: str = Query(
         default="name",
         pattern="^(name|name_desc|date_added|date_added_desc|year|year_desc)$",
     ),
 ) -> list[dict[str, Any]]:
-    """List movies, optionally filtered by library and query text."""
+    """List movies, optionally filtered by library, watch status, and query text."""
     sort_column = {
         "name": "name",
         "name_desc": "name",
@@ -151,7 +160,13 @@ def browse_movies(
         "year_desc": "year",
     }.get(sort, "name")
     resolved_library_identifier = _resolve_library_identifier(request, library_id)
-    results = list_movies(session, resolved_library_identifier, query, sort_column)
+    results = list_movies(
+        session,
+        resolved_library_identifier,
+        query,
+        sort_column,
+        watch_status=watch_status,
+    )
     if sort in ("name_desc", "date_added_desc", "year_desc"):
         results = list(reversed(results))
     return results

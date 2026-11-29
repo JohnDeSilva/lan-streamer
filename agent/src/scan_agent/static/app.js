@@ -425,12 +425,14 @@ async function loadBrowse() {
         const query = document.getElementById("browseSearch").value.trim();
         const librarySelect = document.getElementById("browseLibrary");
         const libraryIdentifier = librarySelect ? librarySelect.value : "";
+        const watchStatusSelect = document.getElementById("browseWatchStatus");
+        const watchStatus = watchStatusSelect ? watchStatusSelect.value : "";
         const sort = document.getElementById("browseSort").value;
         const grid = document.getElementById("mediaGrid");
         grid.innerHTML = '<div style="color: var(--text-secondary); padding: 1rem;">Loading media...</div>';
 
         if (currentBrowseType === "series" || currentBrowseType === "anime") {
-            const parameters = buildBrowseParams(currentBrowseType, query, libraryIdentifier, sort);
+            const parameters = buildBrowseParams(currentBrowseType, query, libraryIdentifier, sort, watchStatus);
             const items = await api.listSeries(parameters);
             grid.innerHTML = "";
             const filteredItems = filterSeriesWithEpisodes(items);
@@ -463,7 +465,7 @@ async function loadBrowse() {
                 grid.appendChild(card);
             });
         } else if (currentBrowseType === "movie") {
-            const parameters = buildBrowseParams(currentBrowseType, query, libraryIdentifier, sort);
+            const parameters = buildBrowseParams(currentBrowseType, query, libraryIdentifier, sort, watchStatus);
             const items = await api.listMovies(parameters);
             grid.innerHTML = "";
             if (items.length === 0) {
@@ -1628,6 +1630,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const browseLibrary = document.getElementById("browseLibrary");
     if (browseLibrary) {
         browseLibrary.onchange = loadBrowse;
+    }
+    const browseWatchStatus = document.getElementById("browseWatchStatus");
+    if (browseWatchStatus) {
+        browseWatchStatus.onchange = loadBrowse;
     }
 
     // Logs controls
