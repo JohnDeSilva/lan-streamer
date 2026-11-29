@@ -1,3 +1,19 @@
+## v0.65.0rc0-1 (2026-11-29)
+
+### Feat
+
+- **sync**: Add persistent SQLite outbox queue for remote watch sync
+
+### Fix
+
+- **ui**: Preserve series with version-only episodes and merge duplicate folder names
+- **controller**: Route watch updates through outbox and prevent sync overwrites
+- **agent**: Publish watch SSE events post-commit and report unmatched paths
+
+### Refactor
+
+- **sync**: Dispatch single outbox event via record_watch_event
+
 ## v0.65.0rc0 (2026-11-29)
 
 ### Feat
