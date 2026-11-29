@@ -1869,6 +1869,25 @@ def record_watch_event(
             connection, media_identifier, watched, event, position_seconds, timestamp
         )
 
+    matched = any(
+        target is not None
+        for target in (target_episode, target_movie, target_season, target_series)
+    )
+    if not matched:
+        return {
+            "id": 0,
+            "media_type": media_type,
+            "media_id": 0,
+            "event": event,
+            "position_seconds": position_seconds,
+            "client_id": client_id,
+            "timestamp": timestamp,
+            "path": path,
+            "watched": watched,
+            "last_played_at": timestamp,
+            "matched": False,
+        }
+
     watch_event = WatchEvent(
         media_type=media_type,
         media_id=media_identifier or 0,
@@ -1888,6 +1907,7 @@ def record_watch_event(
         watched,
     )
     result_dictionary = watch_event_to_dict(watch_event)
+    result_dictionary["matched"] = True
     resolved_path: str | None = path
     resolved_watched: bool | None = watched
     resolved_last_played_at: float | None = timestamp

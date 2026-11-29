@@ -76,6 +76,9 @@ def create_watch_event(
         path=event.path,
         watched=event.watched,
     )
+    if not result.get("matched", True):
+        return result
+    session.commit()
     _dispatch_mal_updates(result)
     progress_broker.publish("watch.updated", result)
     affected_episodes = result.get("affected_episodes")
@@ -107,7 +110,9 @@ def sync_watch_events(
 ) -> dict[str, Any]:
     """Bulk update or sync watch events from a desktop client."""
     updated_count = 0
+    unmatched_paths: list[str] = []
     coalesced_mal_updates: dict[int, int] = {}
+    events_to_publish: list[dict[str, Any]] = []
     for event_item in events:
         result = record_watch_event(
             session,
@@ -119,6 +124,10 @@ def sync_watch_events(
             path=event_item.path,
             watched=event_item.watched,
         )
+        if not result.get("matched", True):
+            if event_item.path:
+                unmatched_paths.append(event_item.path)
+            continue
         mal_updates = result.pop("mal_updates", None)
         if isinstance(mal_updates, dict):
             for anime_id, watched_episodes in mal_updates.items():
@@ -126,8 +135,32 @@ def sync_watch_events(
                 parsed_count = int(watched_episodes)
                 if parsed_count > coalesced_mal_updates.get(parsed_id, 0):
                     coalesced_mal_updates[parsed_id] = parsed_count
-        progress_broker.publish("watch.updated", result)
+        events_to_publish.append(result)
+        affected_episodes = result.get("affected_episodes")
+        if isinstance(affected_episodes, list):
+            for affected_episode in affected_episodes:
+                if isinstance(affected_episode, dict):
+                    events_to_publish.append(
+                        {
+                            "media_type": "episode",
+                            "media_id": affected_episode.get("id"),
+                            "path": affected_episode.get("path"),
+                            "watched": affected_episode.get("watched"),
+                            "last_played_at": affected_episode.get("last_played_at"),
+                            "position_seconds": affected_episode.get(
+                                "resume_position_seconds"
+                            ),
+                            "client_id": event_item.client_id,
+                        }
+                    )
         updated_count += 1
+    session.commit()
+    for publish_payload in events_to_publish:
+        progress_broker.publish("watch.updated", publish_payload)
     if coalesced_mal_updates:
         _dispatch_mal_updates({"mal_updates": coalesced_mal_updates})
-    return {"status": "synced", "updated_count": updated_count}
+    return {
+        "status": "synced",
+        "updated_count": updated_count,
+        "unmatched_paths": unmatched_paths,
+    }
