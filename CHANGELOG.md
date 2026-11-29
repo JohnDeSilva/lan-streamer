@@ -1,3 +1,11 @@
+## v0.64.2 (2026-11-29)
+
+### Fix
+
+- Add watch status filter to agent browse page and API
+- Prevent episode_number unique constraint collisions during agent upsert
+- remote watch-state reversion and duplicate TMDB series folders
+
 ## v0.64.2rc0 (2026-11-29)
 
 ### Fix
