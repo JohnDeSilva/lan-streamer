@@ -775,6 +775,33 @@ class ScannedDirectory(Base):
     last_scanned_mtime: Mapped[float] = mapped_column(Float, nullable=False)
 
 
+class WatchSyncOutbox(Base):
+    """Persistent outbox queue for outbound remote scan-agent watch-state updates."""
+
+    __tablename__ = "watch_sync_outbox"
+    __table_args__ = (
+        UniqueConstraint(
+            "agent_url",
+            "remote_path",
+            name="uq_watch_sync_outbox_agent_path",
+        ),
+        Index("ix_watch_sync_outbox_due", "agent_url", "next_retry_at"),
+    )
+
+    id: Mapped[str] = mapped_column(UUIDBLOB, primary_key=True, default=_new_uuid_str)
+    agent_url: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    media_type: Mapped[str] = mapped_column(String, nullable=False, default="episode")
+    remote_path: Mapped[str] = mapped_column(String, nullable=False)
+    local_path: Mapped[str | None] = mapped_column(String, nullable=True)
+    event: Mapped[str] = mapped_column(String, nullable=False)
+    watched: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    position_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[float] = mapped_column(Float, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    next_retry_at: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    last_error: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
 @event.listens_for(Season, "before_insert")
 @event.listens_for(Season, "before_update")
 def receive_before_insert_update_season(
