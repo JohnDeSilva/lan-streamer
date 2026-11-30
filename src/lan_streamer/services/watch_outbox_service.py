@@ -194,6 +194,11 @@ class WatchSyncOutboxService:
                         session_factory=self._session_factory,
                     )
                     total_sent += len(due_events)
+                    logger.info(
+                        "Watch outbox delivered %d event(s) to agent '%s'",
+                        len(due_events),
+                        agent_url,
+                    )
                 except (
                     ScanAgentConnectionError,
                     requests.RequestException,

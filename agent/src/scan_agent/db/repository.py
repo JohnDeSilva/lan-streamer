@@ -210,7 +210,17 @@ def _apply_episode_fields(
         )
 
     if "watched" in episode_data:
-        episode.watched = bool(episode_data.get("watched"))
+        new_watched = bool(episode_data.get("watched"))
+        if episode.watched != new_watched:
+            logger.info(
+                "Upsert changing episode watched status: id=%s path=%s %s -> %s (last_played_at=%s)",
+                episode.id,
+                episode.path,
+                episode.watched,
+                new_watched,
+                episode_data.get("last_played_at"),
+            )
+        episode.watched = new_watched
     if "last_played_at" in episode_data:
         episode.last_played_at = episode_data.get("last_played_at")
     if "last_played_position" in episode_data:
@@ -521,7 +531,28 @@ def _apply_series_fields(series: Series, series_data: dict[str, Any]) -> None:
     series.locked_metadata = bool(metadata.get("locked_metadata"))
     series.path = series_data.get("path")
     series.last_modified = metadata.get("last_scanned_mtime")
-    series.date_added = metadata.get("date_added")
+    incoming_date_added = metadata.get("date_added")
+    if not incoming_date_added:
+        max_episode_date_added = 0.0
+        for season_data in (series_data.get("seasons") or {}).values():
+            if not isinstance(season_data, dict):
+                continue
+            for episode_entry in season_data.get("episodes", []) or []:
+                if not isinstance(episode_entry, dict):
+                    continue
+                episode_added = float(episode_entry.get("date_added") or 0.0)
+                max_episode_date_added = max(max_episode_date_added, episode_added)
+        if max_episode_date_added > 0.0:
+            incoming_date_added = max_episode_date_added
+    if incoming_date_added:
+        if series.date_added != incoming_date_added:
+            logger.info(
+                "Updating series date_added for '%s': %s -> %s",
+                series.folder_name,
+                series.date_added,
+                incoming_date_added,
+            )
+        series.date_added = incoming_date_added
 
 
 def _apply_movie_fields(
@@ -1368,7 +1399,16 @@ def _overlay_watch_fields(
 ) -> None:
     """Copy live watch/playback fields onto a scanned item's fields."""
     if "watched" in live_item:
-        target_item["watched"] = bool(live_item.get("watched", False))
+        new_watched = bool(live_item.get("watched", False))
+        old_watched = bool(target_item.get("watched", False))
+        if old_watched != new_watched:
+            logger.info(
+                "preserve_live_watch_state overlaying watched %s -> %s for path=%s",
+                old_watched,
+                new_watched,
+                target_item.get("path"),
+            )
+        target_item["watched"] = new_watched
     if "last_played_at" in live_item:
         target_item["last_played_at"] = live_item.get("last_played_at")
     if "last_played_position" in live_item:
@@ -1647,12 +1687,22 @@ def _apply_episode_watch_event(
                 target_episode = connection.get(Episode, media_file_row.media_id)
     if target_episode is not None:
         media_identifier = target_episode.id
+        previous_watched = target_episode.watched
         if watched is not None:
             target_episode.watched = watched
         elif event == "complete":
             target_episode.watched = True
         elif event == "unwatched":
             target_episode.watched = False
+        if previous_watched != target_episode.watched:
+            logger.info(
+                "Episode watch state changed: id=%s path=%s %s -> %s (event=%s)",
+                target_episode.id,
+                target_episode.path,
+                previous_watched,
+                target_episode.watched,
+                event,
+            )
         target_episode.last_played_at = timestamp
         if position_seconds is not None:
             target_episode.resume_position_seconds = position_seconds

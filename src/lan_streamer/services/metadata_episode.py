@@ -310,16 +310,18 @@ def _process_episode_file(
         )
 
     if metadata_only:
-        ctime = existing_episode.get("date_added") or 0 if existing_episode else 0
+        file_mtime = existing_episode.get("date_added") or 0 if existing_episode else 0
     else:
         try:
-            ctime = os.path.getctime(episode_path)
+            file_mtime = os.path.getmtime(episode_path)
         except OSError as error_instance:
-            logger.debug(f"Could not read ctime for {episode_path}: {error_instance}")
-            ctime = 0
+            logger.debug(f"Could not read mtime for {episode_path}: {error_instance}")
+            file_mtime = (
+                existing_episode.get("date_added") or 0 if existing_episode else 0
+            )
 
     if not air_date:
-        air_date = _date_added_to_iso_date(ctime)
+        air_date = _date_added_to_iso_date(file_mtime)
 
     jellyfin_id = ""
     new_series_jf_id = ""
@@ -387,7 +389,7 @@ def _process_episode_file(
         "watched": existing_episode.get("watched", False)
         if existing_episode
         else False,
-        "date_added": ctime,
+        "date_added": file_mtime,
     }
 
     if existing_episode:
