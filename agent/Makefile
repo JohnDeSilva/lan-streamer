@@ -7,10 +7,12 @@ test:
 	$(MAKE) test-back
 
 test-front:
-	PYTHONPATH=../src:src uv run pytest --no-cov tests/frontend
+	mkdir -p ../metrics
+	PYTHONPATH=../src:src uv run pytest --no-cov --junitxml=../metrics/junit-agent-front.xml tests/frontend
 
 test-back:
-	PYTHONPATH=../src:src uv run pytest -n auto tests --ignore=tests/frontend
+	mkdir -p ../metrics
+	PYTHONPATH=../src:src uv run pytest -n auto --junitxml=../metrics/junit-agent-back.xml tests --ignore=tests/frontend
 
 format:
 	uv run ruff format .

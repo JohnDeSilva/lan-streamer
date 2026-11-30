@@ -38,12 +38,34 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Start VM metrics sampler
+        run: |
+          mkdir -p metrics
+          python3 .github/scripts/sample_vm_metrics.py run --output metrics/vm-samples.jsonl --pid-file metrics/sampler.pid --interval 2 &
+
       - name: Run desktop unit tests (shard ${{ matrix.shard }}/4)
         env:
           PYTEST_SHARD_COUNT: "4"
           PYTEST_SHARD_INDEX: ${{ matrix.shard }}
           DOCKER_CACHE_FLAGS: "--load --cache-from=type=gha,scope=desktop-ubuntu --cache-to=type=gha,mode=max,scope=desktop-ubuntu"
         run: TEST_OS=ubuntu make test-desktop
+
+      - name: Stop VM metrics sampler and summarize
+        if: always()
+        run: |
+          python3 .github/scripts/sample_vm_metrics.py stop --pid-file metrics/sampler.pid
+          python3 .github/scripts/summarize_job_metrics.py \
+            --job-name "test-desktop-ubuntu-shard-${{ matrix.shard }}" \
+            --samples metrics/vm-samples.jsonl \
+            --junit metrics/junit-desktop.xml \
+            --output "metrics/job-summary-desktop-${{ matrix.shard }}.json"
+
+      - name: Upload shard metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: metrics-desktop-${{ matrix.shard }}
+          path: metrics/job-summary-desktop-${{ matrix.shard }}.json
 
       - name: Upload shard coverage
         uses: actions/upload-artifact@v4
@@ -90,10 +112,31 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Start VM metrics sampler
+        run: |
+          mkdir -p metrics
+          python3 .github/scripts/sample_vm_metrics.py run --output metrics/vm-samples.jsonl --pid-file metrics/sampler.pid --interval 2 &
+
       - name: Validate executable runs
         env:
           DOCKER_CACHE_FLAGS: "--load --cache-from=type=gha,scope=desktop-ubuntu --cache-to=type=gha,mode=max,scope=desktop-ubuntu"
         run: TEST_OS=ubuntu make validate-executable
+
+      - name: Stop VM metrics sampler and summarize
+        if: always()
+        run: |
+          python3 .github/scripts/sample_vm_metrics.py stop --pid-file metrics/sampler.pid
+          python3 .github/scripts/summarize_job_metrics.py \
+            --job-name "validate-desktop-ubuntu" \
+            --samples metrics/vm-samples.jsonl \
+            --output "metrics/job-summary-validate-desktop.json"
+
+      - name: Upload job metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: metrics-validate-desktop
+          path: metrics/job-summary-validate-desktop.json
 
   # Agent (containerized) test suites ---------------------------------------------------
   test-agent-back:
@@ -108,10 +151,32 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Start VM metrics sampler
+        run: |
+          mkdir -p metrics
+          python3 .github/scripts/sample_vm_metrics.py run --output metrics/vm-samples.jsonl --pid-file metrics/sampler.pid --interval 2 &
+
       - name: Run agent backend tests with coverage check (containerized)
         env:
           DOCKER_CACHE_FLAGS: "--load --cache-from=type=gha,scope=agent-test --cache-to=type=gha,mode=max,scope=agent-test"
         run: make test-agent-back
+
+      - name: Stop VM metrics sampler and summarize
+        if: always()
+        run: |
+          python3 .github/scripts/sample_vm_metrics.py stop --pid-file metrics/sampler.pid
+          python3 .github/scripts/summarize_job_metrics.py \
+            --job-name "test-agent-back" \
+            --samples metrics/vm-samples.jsonl \
+            --junit metrics/junit-agent-back.xml \
+            --output "metrics/job-summary-agent-back.json"
+
+      - name: Upload job metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: metrics-agent-back
+          path: metrics/job-summary-agent-back.json
 
   test-agent-front:
     name: Test Agent Frontend (SPA JavaScript)
@@ -125,10 +190,32 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Start VM metrics sampler
+        run: |
+          mkdir -p metrics
+          python3 .github/scripts/sample_vm_metrics.py run --output metrics/vm-samples.jsonl --pid-file metrics/sampler.pid --interval 2 &
+
       - name: Run agent frontend JS tests (containerized)
         env:
           DOCKER_CACHE_FLAGS: "--load --cache-from=type=gha,scope=agent-test --cache-to=type=gha,mode=max,scope=agent-test"
         run: make test-agent-front
+
+      - name: Stop VM metrics sampler and summarize
+        if: always()
+        run: |
+          python3 .github/scripts/sample_vm_metrics.py stop --pid-file metrics/sampler.pid
+          python3 .github/scripts/summarize_job_metrics.py \
+            --job-name "test-agent-front" \
+            --samples metrics/vm-samples.jsonl \
+            --junit metrics/junit-agent-front.xml \
+            --output "metrics/job-summary-agent-front.json"
+
+      - name: Upload job metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: metrics-agent-front
+          path: metrics/job-summary-agent-front.json
 
   # End-to-end (live desktop + remote agent) integration tests -------------------------
   test-e2e:
@@ -155,5 +242,93 @@ jobs:
           uv sync
           uv sync --directory agent
 
+      - name: Start VM metrics sampler
+        run: |
+          mkdir -p metrics
+          python3 .github/scripts/sample_vm_metrics.py run --output metrics/vm-samples.jsonl --pid-file metrics/sampler.pid --interval 2 &
+
       - name: Run desktop-agent E2E tests
         run: make test-e2e
+
+      - name: Stop VM metrics sampler and summarize
+        if: always()
+        run: |
+          python3 .github/scripts/sample_vm_metrics.py stop --pid-file metrics/sampler.pid
+          python3 .github/scripts/summarize_job_metrics.py \
+            --job-name "test-e2e" \
+            --samples metrics/vm-samples.jsonl \
+            --junit metrics/junit-e2e.xml \
+            --output "metrics/job-summary-e2e.json"
+
+      - name: Upload job metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: metrics-e2e
+          path: metrics/job-summary-e2e.json
+
+  # Cross-job metrics aggregation & trend tracking ---------------------------------------
+  report-metrics:
+    name: Report Runtime & VM Metrics
+    runs-on: ubuntu-latest
+    needs:
+      - test-desktop-ubuntu
+      - validate-desktop-ubuntu
+      - test-agent-back
+      - test-agent-front
+      - test-e2e
+    if: always() && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip ci]'))
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Download job metrics artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: metrics-*
+          path: collected-metrics
+          merge-multiple: false
+
+      - name: Restore metrics history cache
+        uses: actions/cache@v4
+        with:
+          path: metrics-history
+          key: ci-metrics-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            ci-metrics-${{ github.ref_name }}-
+            ci-metrics-main-
+            ci-metrics-
+
+      - name: Aggregate metrics and publish summary
+        run: |
+          python3 .github/scripts/aggregate_metrics.py \
+            --input-dir collected-metrics \
+            --history metrics-history/history.jsonl
+
+      - name: Upload metrics history artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-metrics-history
+          path: metrics-history/history.jsonl
+
+      - name: Persist history to metrics branch (push only)
+        if: github.event_name == 'push'
+        continue-on-error: true
+        run: |
+          mkdir -p /tmp/metrics-branch
+          cp metrics-history/history.jsonl /tmp/metrics-branch/history.jsonl
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if git fetch origin metrics:metrics 2>/dev/null; then
+            git checkout metrics
+          else
+            git checkout --orphan metrics
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+          cp /tmp/metrics-branch/history.jsonl history.jsonl
+          git add history.jsonl
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(metrics): record CI run ${{ github.run_id }} [skip ci]"
+            git push origin metrics
+          fi
