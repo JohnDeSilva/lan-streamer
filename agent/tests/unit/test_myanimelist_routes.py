@@ -168,3 +168,62 @@ def test_mal_auth_exchange_extracts_bare_code_param_and_logs(
     assert "Starting MAL auth code exchange" in caplog.text
     assert "MAL auth code exchange failed" in caplog.text
     assert "abcdef1234567890" not in caplog.text
+
+
+def test_mal_match_season_updates_season_and_episodes(tmp_path: Path) -> None:
+    from sqlalchemy.orm import Session
+
+    client, _, engine = _build_test_client(tmp_path)
+
+    with Session(engine) as session:
+        lib = Library(name="Anime", media_type="anime", root_path="/media/anime")
+        session.add(lib)
+        session.flush()
+        series = Series(library_id=lib.id, name="Test Anime", folder_name="Test Anime")
+        session.add(series)
+        session.flush()
+        season = Season(series_id=series.id, season_number=2, name="Season 2")
+        session.add(season)
+        session.flush()
+        ep1 = Episode(
+            season_id=season.id,
+            episode_number=1,
+            path="/media/anime/Test Anime/S02E01.mkv",
+        )
+        ep2 = Episode(
+            season_id=season.id,
+            episode_number=2,
+            path="/media/anime/Test Anime/S02E02.mkv",
+        )
+        session.add_all([ep1, ep2])
+        session.commit()
+        season_id = season.id
+        ep1_id = ep1.id
+        ep2_id = ep2.id
+
+    resp = client.post(
+        f"/api/v1/services/myanimelist/seasons/{season_id}/match",
+        json={"anime_id": 98765, "starting_episode_number": 13},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["myanimelist_id"] == 98765
+    assert resp.json()["episodes_updated"] == 2
+
+    with Session(engine) as session:
+        refreshed_season = session.get(Season, season_id)
+        refreshed_ep1 = session.get(Episode, ep1_id)
+        refreshed_ep2 = session.get(Episode, ep2_id)
+        assert refreshed_season is not None
+        assert refreshed_season.myanimelist_id == 98765
+        assert refreshed_ep1 is not None
+        assert refreshed_ep1.myanimelist_anime_id == 98765
+        assert refreshed_ep1.myanimelist_episode_number == 13
+        assert refreshed_ep2 is not None
+        assert refreshed_ep2.myanimelist_anime_id == 98765
+        assert refreshed_ep2.myanimelist_episode_number == 14
+
+    missing_resp = client.post(
+        "/api/v1/services/myanimelist/seasons/999999/match",
+        json={"anime_id": 123},
+    )
+    assert missing_resp.status_code == 404

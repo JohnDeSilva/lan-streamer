@@ -301,11 +301,12 @@ def test_html_configuration_tab_ui_elements() -> None:
 
 
 def test_html_all_modals_and_close_targets() -> None:
-    """Verify all 6 modals exist with dialog structure and close targets."""
+    """Verify all 7 modals exist with dialog structure and close targets."""
     collector = _parse_html_elements()
     expected_modals = [
         "libraryModal",
         "tmdbMatchModal",
+        "malMatchModal",
         "renameModal",
         "folderBrowserModal",
         "manualMapperModal",
@@ -608,7 +609,7 @@ const document = {
             });
         }
         if (sel === "[data-close]") {
-            return ["libraryModal", "tmdbMatchModal", "renameModal", "folderBrowserModal", "manualMapperModal"].map(function(m) {
+            return ["libraryModal", "tmdbMatchModal", "malMatchModal", "renameModal", "folderBrowserModal", "manualMapperModal"].map(function(m) {
                 const el = getOrCreateElement("close-" + m, "BUTTON");
                 el.dataset.close = m;
                 return el;
@@ -1297,6 +1298,87 @@ def test_v8_series_detail_opens_page_and_back_returns_to_browse(
     assert back_state["currentTab"] == "browse"
     assert back_state["detailActive"] is False
     assert back_state["browseActive"] is True
+
+
+def test_v8_mal_season_match_modal_and_apply(engine: MiniRacer) -> None:
+    """Verify openMalSeasonMatchModal, searchMalForSeason, and applyMalSeasonMatch."""
+    html_text = _read_static_file("index.html")
+    assert 'id="malMatchModal"' in html_text
+    assert 'id="btnMalMatchSearch"' in html_text
+
+    _load_app_in_v8(
+        engine,
+        """
+        const calls = [];
+        api.searchMalAnime = async function(query) {
+            calls.push({ fn: "searchMalAnime", query: query });
+            return {
+                results: [
+                    {
+                        id: 40748,
+                        title: "Jujutsu Kaisen",
+                        english_title: "Jujutsu Kaisen",
+                        media_type: "tv",
+                        num_episodes: 24,
+                        start_date: "2020-10-03"
+                    }
+                ]
+            };
+        };
+        api.matchMalSeason = async function(seasonId, animeId, startEpisode) {
+            calls.push({
+                fn: "matchMalSeason",
+                seasonId: seasonId,
+                animeId: animeId,
+                startEpisode: startEpisode
+            });
+            return { status: "matched", season_id: seasonId, myanimelist_id: animeId };
+        };
+        api.getSeriesDetail = async function(seriesId) {
+            calls.push({ fn: "getSeriesDetail", seriesId: seriesId });
+            return { id: seriesId, name: "Jujutsu Kaisen", seasons: [] };
+        };
+        globalThis.__malMatchCalls = calls;
+        openMalSeasonMatchModal(
+            { id: 10, name: "Jujutsu Kaisen" },
+            { id: 22, season_number: 2, name: "Season 2", myanimelist_id: null }
+        );
+        return {
+            modalOpen: getOrCreateElement("malMatchModal").classList.contains("open"),
+            query: getOrCreateElement("malMatchSearchQuery").value
+        };
+        """,
+    )
+
+    engine.eval(
+        """
+        getOrCreateElement("malMatchStartEpisode").value = "25";
+        searchMalForSeason();
+        """
+    )
+    engine.eval("applyMalSeasonMatch(40748);")
+    state = json.loads(
+        engine.eval(
+            """
+            JSON.stringify({
+                calls: globalThis.__malMatchCalls,
+                modalOpenAfterApply: getOrCreateElement("malMatchModal").classList.contains("open")
+            });
+            """
+        )
+    )
+    assert state["calls"][0] == {
+        "fn": "searchMalAnime",
+        "query": "Jujutsu Kaisen Season 2",
+    }
+    assert state["calls"][1] == {
+        "fn": "matchMalSeason",
+        "seasonId": 22,
+        "animeId": 40748,
+        "startEpisode": 25,
+    }
+    assert state["calls"][2] == {"fn": "getSeriesDetail", "seriesId": 10}
+    assert state["modalOpenAfterApply"] is False
 
 
 def test_v8_folder_browser_supports_multiple_root_paths(engine: MiniRacer) -> None:

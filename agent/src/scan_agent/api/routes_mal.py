@@ -7,8 +7,13 @@ import secrets
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from fastapi import APIRouter, HTTPException, Path, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from scan_agent.api.deps import get_database_session
+from scan_agent.db.models import Season
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +27,15 @@ class MalAuthExchangeRequest(BaseModel):
 
     code: str = Field(min_length=1)
     code_verifier: str | None = None
+
+
+class MalSeasonMatchRequest(BaseModel):
+    """Payload for matching a season to a MyAnimeList anime entry."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    anime_id: int = Field(ge=1)
+    starting_episode_number: int = Field(default=1, ge=1)
 
 
 def _myanimelist_client() -> Any:
@@ -208,3 +222,48 @@ def mal_anime_details(
             detail=f"MyAnimeList entry {anime_id} not found.",
         )
     return details
+
+
+@mal_router.post("/services/myanimelist/seasons/{season_identifier}/match")
+def mal_match_season(
+    payload: MalSeasonMatchRequest,
+    season_identifier: int = Path(ge=1),
+    session: Session = Depends(get_database_session),
+) -> dict[str, Any]:
+    """Match a season and its episodes to a MyAnimeList anime ID."""
+    season = session.scalar(
+        select(Season)
+        .options(selectinload(Season.episodes))
+        .where(Season.id == season_identifier)
+    )
+    if season is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Season {season_identifier} not found.",
+        )
+
+    season.myanimelist_id = payload.anime_id
+    sorted_episodes = sorted(
+        season.episodes, key=lambda episode: episode.episode_number or 0
+    )
+    for index, episode in enumerate(sorted_episodes):
+        episode.myanimelist_anime_id = payload.anime_id
+        episode.myanimelist_episode_number = payload.starting_episode_number + index
+
+    session.commit()
+    logger.info(
+        "Matched season %d (series_id=%d, season_number=%d) to MAL anime_id=%d "
+        "(starting_episode=%d, episodes_updated=%d)",
+        season.id,
+        season.series_id,
+        season.season_number,
+        payload.anime_id,
+        payload.starting_episode_number,
+        len(sorted_episodes),
+    )
+    return {
+        "status": "matched",
+        "season_id": season.id,
+        "myanimelist_id": season.myanimelist_id,
+        "episodes_updated": len(sorted_episodes),
+    }
