@@ -178,3 +178,53 @@ def test_mal_update_watched_status_completed(mal) -> None:
     success = mal.update_watched_status(123, 12, 12)
     assert success is True
     assert "completed" in mal.session.put.call_args[1]["data"]["status"]
+
+
+def test_mal_exchange_auth_code_401_without_secret_logs_hint(mal, caplog) -> None:
+    mock_resp = MagicMock()
+    mock_resp.status_code = 401
+    mock_resp.text = (
+        '{"error": "invalid_client", "message": "Client authentication failed"}'
+    )
+    mock_resp.json.return_value = {
+        "error": "invalid_client",
+        "message": "Client authentication failed",
+    }
+    mal.session.post = MagicMock(return_value=mock_resp)
+
+    with (
+        patch.object(config, "myanimelist_client_secret", ""),
+        caplog.at_level("INFO", logger="lan_streamer.providers.myanimelist"),
+    ):
+        success, message = mal.exchange_auth_code("auth_code", "verifier")
+
+    assert success is False
+    assert "401" in message
+    assert "App Type 'Web'" in message
+    assert "has_client_secret=False" in caplog.text
+    assert "MAL 401 diagnostic hint" in caplog.text
+
+
+def test_mal_exchange_auth_code_401_with_secret_logs_hint(mal, caplog) -> None:
+    mock_resp = MagicMock()
+    mock_resp.status_code = 401
+    mock_resp.text = (
+        '{"error": "invalid_client", "message": "Client authentication failed"}'
+    )
+    mock_resp.json.return_value = {
+        "error": "invalid_client",
+        "message": "Client authentication failed",
+    }
+    mal.session.post = MagicMock(return_value=mock_resp)
+
+    with (
+        patch.object(config, "myanimelist_client_secret", "wrong-secret"),
+        caplog.at_level("INFO", logger="lan_streamer.providers.myanimelist"),
+    ):
+        success, message = mal.exchange_auth_code("auth_code", "verifier")
+
+    assert success is False
+    assert "401" in message
+    assert "App Type 'Other'" in message
+    assert "has_client_secret=True" in caplog.text
+    assert "wrong-secret" not in caplog.text

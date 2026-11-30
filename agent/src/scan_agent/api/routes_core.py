@@ -117,8 +117,14 @@ def update_config(request: Request, update: ConfigUpdate) -> dict[str, Any]:
         changes.pop("clear_myanimelist_client_secret", None)
         logger.info("MyAnimeList client secret cleared via API")
     mal_secret = changes.get("myanimelist_client_secret")
-    if mal_secret in (None, "", _MASKED_PASSWORD):
+    if mal_secret in (None, "", _MASKED_PASSWORD) or (
+        isinstance(mal_secret, str) and not mal_secret.strip()
+    ):
         changes.pop("myanimelist_client_secret", None)
+    elif isinstance(mal_secret, str):
+        changes["myanimelist_client_secret"] = mal_secret.strip()
+    if isinstance(changes.get("myanimelist_client_id"), str):
+        changes["myanimelist_client_id"] = changes["myanimelist_client_id"].strip()
     for key, value in changes.items():
         config.set(key, value)
         if key == "log_level" and isinstance(value, str):

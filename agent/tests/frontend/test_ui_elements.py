@@ -1188,6 +1188,53 @@ def test_v8_mal_auth_opens_window_synchronously_and_sets_fallback_link(
     assert 'id="malAuthUrlLink" href="#"' not in _read_static_file("index.html")
 
 
+def test_v8_mal_clear_secret_button_and_display(engine: MiniRacer) -> None:
+    """Verify updateMalSecretDisplay and clearMalClientSecret manage the secret UI."""
+    html_text = _read_static_file("index.html")
+    assert 'id="btnMalClearSecret"' in html_text
+
+    _load_app_in_v8(
+        engine,
+        """
+        const payloads = [];
+        api.updateConfig = async function(payload) {
+            payloads.push(payload);
+            return {};
+        };
+        updateMalSecretDisplay(true);
+        const hiddenWhenSaved = getOrCreateElement("btnMalClearSecret").classList.contains("hidden");
+        const placeholderWhenSaved = getOrCreateElement("cfgMalClientSecret").placeholder;
+        getOrCreateElement("cfgMalClientSecret").value = "temp";
+        globalThis.__malSecretTest = {
+            payloads: payloads,
+            hiddenWhenSaved: hiddenWhenSaved,
+            placeholderWhenSaved: placeholderWhenSaved,
+        };
+        clearMalClientSecret();
+        return { ok: true };
+        """,
+    )
+
+    state = json.loads(
+        engine.eval(
+            """
+            JSON.stringify({
+                payloads: globalThis.__malSecretTest.payloads,
+                hiddenWhenSaved: globalThis.__malSecretTest.hiddenWhenSaved,
+                placeholderWhenSaved: globalThis.__malSecretTest.placeholderWhenSaved,
+                hiddenAfterClear: getOrCreateElement("btnMalClearSecret").classList.contains("hidden"),
+                valueAfterClear: getOrCreateElement("cfgMalClientSecret").value,
+            });
+            """
+        )
+    )
+    assert state["hiddenWhenSaved"] is False
+    assert "Secret saved" in state["placeholderWhenSaved"]
+    assert state["payloads"] == [{"clear_myanimelist_client_secret": True}]
+    assert state["hiddenAfterClear"] is True
+    assert state["valueAfterClear"] == ""
+
+
 def test_v8_folder_browser_supports_multiple_root_paths(engine: MiniRacer) -> None:
     """Verify adding multiple folders preserves existing roots and browse handles multi-line inputs."""
     html_text = _read_static_file("index.html")

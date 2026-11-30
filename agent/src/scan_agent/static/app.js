@@ -1370,6 +1370,7 @@ async function loadConfig() {
         if (cfgMalClientId) {
             cfgMalClientId.value = configuration.myanimelist_client_id || "";
         }
+        updateMalSecretDisplay(Boolean(configuration.myanimelist_client_secret));
         updateMalStatusDisplay(Boolean(configuration.myanimelist_authenticated));
         document.getElementById("cfgCacheDirectory").value = configuration.cache_directory || "";
         const configurationLogLevel = document.getElementById("cfgLogLevel");
@@ -1419,12 +1420,16 @@ async function saveConfig(event) {
         payload.myanimelist_client_id = cfgMalClientId.value.trim();
     }
     const cfgMalClientSecret = document.getElementById("cfgMalClientSecret");
-    if (cfgMalClientSecret && cfgMalClientSecret.value) {
-        payload.myanimelist_client_secret = cfgMalClientSecret.value;
+    if (cfgMalClientSecret && cfgMalClientSecret.value.trim()) {
+        payload.myanimelist_client_secret = cfgMalClientSecret.value.trim();
     }
 
     try {
         await api.updateConfig(payload);
+        if (payload.myanimelist_client_secret && cfgMalClientSecret) {
+            cfgMalClientSecret.value = "";
+            updateMalSecretDisplay(true);
+        }
         showAlert("Configuration saved successfully!", "success");
     } catch (error) {
         showAlert(`Failed saving configuration: ${error.message}`, "error");
@@ -1432,6 +1437,33 @@ async function saveConfig(event) {
 }
 
 let pendingMalCodeVerifier = null;
+
+function updateMalSecretDisplay(hasSecret) {
+    const cfgMalClientSecret = document.getElementById("cfgMalClientSecret");
+    const clearSecretBtn = document.getElementById("btnMalClearSecret");
+    if (cfgMalClientSecret) {
+        cfgMalClientSecret.placeholder = hasSecret
+            ? "Secret saved (leave blank to keep current)"
+            : "Required for 'Web' apps; leave blank for 'Other' apps";
+    }
+    if (clearSecretBtn) {
+        clearSecretBtn.classList.toggle("hidden", !hasSecret);
+    }
+}
+
+async function clearMalClientSecret() {
+    try {
+        await api.updateConfig({ clear_myanimelist_client_secret: true });
+        const cfgMalClientSecret = document.getElementById("cfgMalClientSecret");
+        if (cfgMalClientSecret) {
+            cfgMalClientSecret.value = "";
+        }
+        updateMalSecretDisplay(false);
+        showAlert("Saved MyAnimeList Client Secret cleared.", "success");
+    } catch (error) {
+        showAlert(`Failed clearing MyAnimeList Client Secret: ${error.message}`, "error");
+    }
+}
 
 function updateMalStatusDisplay(authenticated) {
     const statusText = document.getElementById("malAuthStatusText");
@@ -1459,11 +1491,15 @@ async function startMalAuthFlow() {
             ? window.open("", "_blank")
             : null;
     const configPayload = { myanimelist_client_id: clientId };
-    if (cfgMalClientSecret && cfgMalClientSecret.value) {
-        configPayload.myanimelist_client_secret = cfgMalClientSecret.value;
+    if (cfgMalClientSecret && cfgMalClientSecret.value.trim()) {
+        configPayload.myanimelist_client_secret = cfgMalClientSecret.value.trim();
     }
     try {
         await api.updateConfig(configPayload);
+        if (configPayload.myanimelist_client_secret && cfgMalClientSecret) {
+            cfgMalClientSecret.value = "";
+            updateMalSecretDisplay(true);
+        }
         const authResult = await api.generateMalAuthUrl();
         pendingMalCodeVerifier = authResult.code_verifier || null;
         const codeContainer = document.getElementById("malAuthCodeContainer");
@@ -1556,6 +1592,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const btnMalDisconnect = document.getElementById("btnMalDisconnect");
     if (btnMalDisconnect && typeof btnMalDisconnect.addEventListener === "function") {
         btnMalDisconnect.addEventListener("click", disconnectMalAccount);
+    }
+    const btnMalClearSecret = document.getElementById("btnMalClearSecret");
+    if (btnMalClearSecret && typeof btnMalClearSecret.addEventListener === "function") {
+        btnMalClearSecret.addEventListener("click", clearMalClientSecret);
     }
     // Navigation
     document.querySelectorAll(".nav-tab").forEach((btn) => {
