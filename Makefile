@@ -71,7 +71,8 @@ setup-git-hooks:
 COV_FAIL_UNDER := $(if $(PYTEST_SHARD_COUNT),0,90)
 
 test-local:
-	LAN_STREAMER_DB=./test_library.db PYTHONPATH=src QT_QPA_PLATFORM=offscreen $(PYTEST) -n auto --cov-fail-under=$(COV_FAIL_UNDER) -m "not load" tests/
+	mkdir -p ./metrics
+	LAN_STREAMER_DB=./test_library.db PYTHONPATH=src QT_QPA_PLATFORM=offscreen $(PYTEST) -n auto --cov-fail-under=$(COV_FAIL_UNDER) --junitxml=./metrics/junit-desktop.xml -m "not load" tests/
 	rm -f ./test_library.db ./test_library.db-wal ./test_library.db-shm
 
 DOCKER_CACHE_FLAGS ?=
@@ -95,8 +96,9 @@ test-desktop: build-test-image
 	$(CONTAINER_ENGINE) rm -f lan-streamer-test-$(TEST_OS)-run || true
 	$(CONTAINER_ENGINE) run -e PYTEST_SHARD_INDEX=$(PYTEST_SHARD_INDEX) -e PYTEST_SHARD_COUNT=$(PYTEST_SHARD_COUNT) --name lan-streamer-test-$(TEST_OS)-run lan-streamer-test-$(TEST_OS):$(GIT_HASH) make test-local; \
 	EXIT_CODE=$$?; \
-	mkdir -p ./coverage-results; \
+	mkdir -p ./coverage-results ./metrics; \
 	$(CONTAINER_ENGINE) cp lan-streamer-test-$(TEST_OS)-run:/app/.coverage ./coverage-results/$(TEST_OS).coverage || true; \
+	$(CONTAINER_ENGINE) cp lan-streamer-test-$(TEST_OS)-run:/app/metrics/junit-desktop.xml ./metrics/junit-desktop.xml || true; \
 	$(CONTAINER_ENGINE) rm -f lan-streamer-test-$(TEST_OS)-run; \
 	exit $$EXIT_CODE
 else
@@ -106,7 +108,8 @@ endif
 test: test-desktop test-agent-front test-agent-back test-e2e
 
 test-e2e:
-	LAN_STREAMER_DB=./test_e2e.db PYTHONPATH=src QT_QPA_PLATFORM=offscreen $(PYTEST) --no-cov tests/integration/test_desktop_agent_e2e.py
+	mkdir -p ./metrics
+	LAN_STREAMER_DB=./test_e2e.db PYTHONPATH=src QT_QPA_PLATFORM=offscreen $(PYTEST) --no-cov --junitxml=./metrics/junit-e2e.xml tests/integration/test_desktop_agent_e2e.py
 	rm -f ./test_e2e.db ./test_e2e.db-wal ./test_e2e.db-shm
 
 ifeq ($(UNAME_S),Linux)
@@ -121,6 +124,8 @@ test-agent-front: build-agent-test-image
 	$(CONTAINER_ENGINE) rm -f lan-streamer-agent-front-run || true
 	$(CONTAINER_ENGINE) run --name lan-streamer-agent-front-run lan-streamer-agent-test:$(GIT_HASH) make -C agent test-front; \
 	EXIT_CODE=$$?; \
+	mkdir -p ./metrics; \
+	$(CONTAINER_ENGINE) cp lan-streamer-agent-front-run:/app/metrics/junit-agent-front.xml ./metrics/junit-agent-front.xml || true; \
 	$(CONTAINER_ENGINE) rm -f lan-streamer-agent-front-run; \
 	exit $$EXIT_CODE
 
@@ -128,8 +133,9 @@ test-agent-back: build-agent-test-image
 	$(CONTAINER_ENGINE) rm -f lan-streamer-agent-back-run || true
 	$(CONTAINER_ENGINE) run --name lan-streamer-agent-back-run lan-streamer-agent-test:$(GIT_HASH) make -C agent test-back; \
 	EXIT_CODE=$$?; \
-	mkdir -p ./coverage-results; \
+	mkdir -p ./coverage-results ./metrics; \
 	$(CONTAINER_ENGINE) cp lan-streamer-agent-back-run:/app/agent/.coverage ./coverage-results/agent.coverage || true; \
+	$(CONTAINER_ENGINE) cp lan-streamer-agent-back-run:/app/metrics/junit-agent-back.xml ./metrics/junit-agent-back.xml || true; \
 	$(CONTAINER_ENGINE) rm -f lan-streamer-agent-back-run; \
 	exit $$EXIT_CODE
 else
