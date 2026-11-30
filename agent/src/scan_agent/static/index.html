@@ -249,6 +249,17 @@
             </div>
         </section>
 
+        <!-- Media Detail Page -->
+        <section id="tab-media-detail" class="tab-pane">
+            <div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 1.25rem; flex-wrap: wrap;">
+                <button type="button" id="btnBackToBrowse" class="btn btn-secondary btn-sm">&larr; Back to Browse</button>
+                <h2 id="detailTitle" style="margin: 0;">Media Details</h2>
+            </div>
+            <div class="card" id="detailContent">
+                <!-- Injected via app.js -->
+            </div>
+        </section>
+
         <!-- 5. Config Tab -->
         <section id="tab-config" class="tab-pane">
             <h2>Agent Configuration</h2>
@@ -450,22 +461,6 @@
             <div class="modal-footer">
                 <button class="btn btn-secondary" data-close="libraryModal">Cancel</button>
                 <button id="btnSaveLibrary" class="btn btn-primary">Save Media Source</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Modal: Media Item Detail -->
-    <div id="mediaDetailModal" class="modal-backdrop">
-        <div class="modal-dialog" style="max-width: 950px;">
-            <div class="modal-header">
-                <h3 id="detailTitle">Media Details</h3>
-                <button class="close-btn" data-close="mediaDetailModal">&times;</button>
-            </div>
-            <div class="modal-body" id="detailContent">
-                <!-- Injected via app.js -->
-            </div>
-            <div class="modal-footer">
-                <button class="btn btn-secondary" data-close="mediaDetailModal">Close</button>
             </div>
         </div>
     </div>
