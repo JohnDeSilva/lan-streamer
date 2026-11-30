@@ -156,6 +156,18 @@ export const api = {
         }),
     disconnectMal: () =>
         request("/services/myanimelist/auth/disconnect", { method: "POST" }),
+    searchMalAnime: (query) =>
+        request(`/services/myanimelist/search?query=${encodeURIComponent(query)}`),
+    getMalAnimeDetails: (animeId) =>
+        request(`/services/myanimelist/anime/${encodeURIComponent(animeId)}`),
+    matchMalSeason: (seasonId, animeId, startingEpisodeNumber = 1) =>
+        request(`/services/myanimelist/seasons/${encodeURIComponent(seasonId)}/match`, {
+            method: "POST",
+            body: {
+                anime_id: animeId,
+                starting_episode_number: startingEpisodeNumber,
+            },
+        }),
 
     // Database Explorer
     getDatabaseTables: () => request("/database/tables"),

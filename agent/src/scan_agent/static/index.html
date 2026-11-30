@@ -501,6 +501,48 @@
         </div>
     </div>
 
+    <!-- Modal: MyAnimeList Season Match -->
+    <div id="malMatchModal" class="modal-backdrop">
+        <div class="modal-dialog" style="max-width: 800px;">
+            <div class="modal-header">
+                <h3>Match Season to MyAnimeList</h3>
+                <button class="close-btn" data-close="malMatchModal">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p id="malMatchTargetLabel" class="text-muted" style="margin-top: 0; margin-bottom: 0.75rem;"></p>
+                <div class="form-row" style="margin-bottom: 1rem;">
+                    <div class="form-group" style="flex: 3;">
+                        <input type="text" id="malMatchSearchQuery" class="form-control" placeholder="Search MyAnimeList title...">
+                    </div>
+                    <div class="form-group" style="flex: 1;">
+                        <input type="number" id="malMatchStartEpisode" class="form-control" min="1" value="1" title="Starting MAL episode number">
+                    </div>
+                    <div class="form-group">
+                        <button type="button" id="btnMalMatchSearch" class="btn btn-primary">Search</button>
+                    </div>
+                </div>
+                <div id="malMatchResults" class="table-container" style="max-height: 400px; overflow-y: auto;">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>MAL ID</th>
+                                <th>Title</th>
+                                <th>Type</th>
+                                <th>Episodes</th>
+                                <th>Start Date</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="malMatchResultsBody"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" data-close="malMatchModal">Cancel</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Modal: Rename Preview & Apply -->
     <div id="renameModal" class="modal-backdrop">
         <div class="modal-dialog" style="max-width: 850px;">
