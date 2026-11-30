@@ -1415,6 +1415,13 @@ def test_subtitle_search_and_download(
     assert search.status_code == 200
     assert search.json()[0]["file_id"] == 7
 
+    query_search = api_client.get(
+        "/api/v1/services/subtitles/search",
+        params={"query": "Example Show S01E01", "language": "en"},
+    )
+    assert query_search.status_code == 200
+    assert query_search.json()[0]["file_id"] == 7
+
     downloaded = api_client.post(
         "/api/v1/services/subtitles/7/download",
         json={

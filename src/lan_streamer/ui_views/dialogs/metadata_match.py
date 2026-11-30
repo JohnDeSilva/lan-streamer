@@ -127,6 +127,19 @@ class MetadataMatchDialog(QDialog):
             logger.info("Found existing TMDB mapping IDs: %s", mapped)
         return mapped
 
+    def _get_remote_agent_url(self) -> str | None:
+        """Return the configured remote scan agent URL for the current library, if any."""
+        from lan_streamer.system.config import get_library_sources
+
+        library_config = config.libraries.get(self.controller.current_library_name, {})
+        if not isinstance(library_config, dict):
+            return None
+        for source_entry in get_library_sources(library_config):
+            if source_entry.get("type") == "agent" and source_entry.get("agent_url"):
+                return str(source_entry["agent_url"])
+        agent_url = library_config.get("agent_url")
+        return str(agent_url) if agent_url else None
+
     @Slot()
     def execute_search(self) -> None:
         query_string: str = self.search_input.text().strip()
@@ -142,9 +155,44 @@ class MetadataMatchDialog(QDialog):
 
         library_config = config.libraries.get(self.controller.current_library_name, {})
         is_movie = library_config.get("type", "tv") == "movie"
+        agent_url = self._get_remote_agent_url()
+
+        if agent_url:
+            from lan_streamer.services.scan_agent_client import (
+                ScanAgentConnectionError,
+                scan_agent_client,
+            )
+
+            try:
+                raw_results = scan_agent_client.search_tmdb_metadata(
+                    agent_url,
+                    query_string,
+                    media_type="movie" if is_movie else "series",
+                )
+            except ScanAgentConnectionError as error:
+                logger.warning(
+                    "Agent TMDB search failed on '%s', falling back if local key exists: %s",
+                    agent_url,
+                    error,
+                )
+                if not tmdb_client.is_configured():
+                    QMessageBox.warning(
+                        self,
+                        "Search Failed",
+                        f"Could not search TMDB via agent: {error}",
+                    )
+                    return
+                raw_results = (
+                    tmdb_client.search_movie_full(query_string)
+                    if is_movie
+                    else tmdb_client.search_series_full(query_string)
+                )
+        elif is_movie:
+            raw_results = tmdb_client.search_movie_full(query_string)
+        else:
+            raw_results = tmdb_client.search_series_full(query_string)
 
         if is_movie:
-            raw_results = tmdb_client.search_movie_full(query_string)
             for item_data in raw_results:
                 self.search_results_list.append(
                     {
@@ -158,7 +206,6 @@ class MetadataMatchDialog(QDialog):
                     }
                 )
         else:
-            raw_results = tmdb_client.search_series_full(query_string)
             for item_data in raw_results:
                 self.search_results_list.append(
                     {

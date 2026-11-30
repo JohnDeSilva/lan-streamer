@@ -1097,5 +1097,170 @@ class ScanAgentClient:
         payload = response.json()
         return dict(payload) if isinstance(payload, dict) else None
 
+    def search_tmdb_metadata(
+        self,
+        agent_url: str,
+        query: str,
+        media_type: str = "series",
+        limit: int = 20,
+        timeout: float = 15.0,
+    ) -> list[dict[str, Any]]:
+        """Search TMDB metadata via a remote scan agent."""
+        normalized_url = normalize_agent_url(agent_url)
+        resolved_type = "series" if media_type in ("series", "tv", "anime") else "movie"
+        target_endpoint = (
+            f"{normalized_url}/api/v1/services/metadata/search"
+            f"?query={quote(query)}&type={quote(resolved_type)}&limit={int(limit)}"
+        )
+        try:
+            response = requests.get(
+                target_endpoint, headers=self._headers, timeout=timeout
+            )
+        except requests.RequestException as error:
+            raise ScanAgentConnectionError(
+                f"Could not search TMDB on '{agent_url}': {error}"
+            ) from error
+        if response.status_code != 200:
+            raise ScanAgentConnectionError(
+                f"Scan agent at '{agent_url}' returned HTTP {response.status_code}: {response.text}"
+            )
+        data = response.json()
+        return list(data.get("matches", [])) if isinstance(data, dict) else []
+
+    def get_tmdb_series_seasons(
+        self,
+        agent_url: str,
+        tmdb_identifier: str | int,
+        timeout: float = 15.0,
+    ) -> list[dict[str, Any]]:
+        """Fetch TMDB seasons for a series via a remote scan agent."""
+        normalized_url = normalize_agent_url(agent_url)
+        target_endpoint = (
+            f"{normalized_url}/api/v1/services/metadata/tmdb/series/"
+            f"{quote(str(tmdb_identifier))}/seasons"
+        )
+        try:
+            response = requests.get(
+                target_endpoint, headers=self._headers, timeout=timeout
+            )
+        except requests.RequestException as error:
+            raise ScanAgentConnectionError(
+                f"Could not fetch TMDB seasons on '{agent_url}': {error}"
+            ) from error
+        if response.status_code != 200:
+            raise ScanAgentConnectionError(
+                f"Scan agent at '{agent_url}' returned HTTP {response.status_code}: {response.text}"
+            )
+        data = response.json()
+        return list(data.get("seasons", [])) if isinstance(data, dict) else []
+
+    def get_tmdb_season_episodes(
+        self,
+        agent_url: str,
+        tmdb_identifier: str | int,
+        season_number: int = 1,
+        timeout: float = 15.0,
+    ) -> list[dict[str, Any]]:
+        """Fetch TMDB episodes for a series season via a remote scan agent."""
+        normalized_url = normalize_agent_url(agent_url)
+        target_endpoint = (
+            f"{normalized_url}/api/v1/services/metadata/tmdb/series/"
+            f"{quote(str(tmdb_identifier))}/episodes?season_number={int(season_number)}"
+        )
+        try:
+            response = requests.get(
+                target_endpoint, headers=self._headers, timeout=timeout
+            )
+        except requests.RequestException as error:
+            raise ScanAgentConnectionError(
+                f"Could not fetch TMDB episodes on '{agent_url}': {error}"
+            ) from error
+        if response.status_code != 200:
+            raise ScanAgentConnectionError(
+                f"Scan agent at '{agent_url}' returned HTTP {response.status_code}: {response.text}"
+            )
+        data = response.json()
+        return list(data.get("episodes", [])) if isinstance(data, dict) else []
+
+    def search_subtitles(
+        self,
+        agent_url: str,
+        media_type: str | None = None,
+        media_id: int | None = None,
+        query: str | None = None,
+        tmdb_id: int | None = None,
+        season_number: int | None = None,
+        episode_number: int | None = None,
+        language: str = "en",
+        timeout: float = 15.0,
+    ) -> list[dict[str, Any]]:
+        """Search OpenSubtitles via a remote scan agent."""
+        normalized_url = normalize_agent_url(agent_url)
+        target_endpoint = f"{normalized_url}/api/v1/services/subtitles/search"
+        params: dict[str, Any] = {"language": language or "en"}
+        if media_type is not None:
+            params["media_type"] = media_type
+        if media_id is not None:
+            params["media_id"] = int(media_id)
+        if query:
+            params["query"] = query
+        if tmdb_id is not None:
+            params["tmdb_id"] = int(tmdb_id)
+        if season_number is not None:
+            params["season_number"] = int(season_number)
+        if episode_number is not None:
+            params["episode_number"] = int(episode_number)
+        try:
+            response = requests.get(
+                target_endpoint, params=params, headers=self._headers, timeout=timeout
+            )
+        except requests.RequestException as error:
+            raise ScanAgentConnectionError(
+                f"Could not search subtitles on '{agent_url}': {error}"
+            ) from error
+        if response.status_code != 200:
+            raise ScanAgentConnectionError(
+                f"Scan agent at '{agent_url}' returned HTTP {response.status_code}: {response.text}"
+            )
+        data = response.json()
+        return list(data) if isinstance(data, list) else []
+
+    def download_subtitle(
+        self,
+        agent_url: str,
+        file_identifier: int,
+        media_type: str,
+        media_id: int,
+        language: str = "en",
+        forced: bool = False,
+        timeout: float = 30.0,
+    ) -> dict[str, Any]:
+        """Download a subtitle via a remote scan agent next to the media file."""
+        normalized_url = normalize_agent_url(agent_url)
+        target_endpoint = f"{normalized_url}/api/v1/services/subtitles/{int(file_identifier)}/download"
+        payload = {
+            "media_type": media_type,
+            "media_id": int(media_id),
+            "language": language or "en",
+            "forced": bool(forced),
+        }
+        try:
+            response = requests.post(
+                target_endpoint,
+                json=payload,
+                headers=self._headers,
+                timeout=timeout,
+            )
+        except requests.RequestException as error:
+            raise ScanAgentConnectionError(
+                f"Could not download subtitle via '{agent_url}': {error}"
+            ) from error
+        if response.status_code != 200:
+            raise ScanAgentConnectionError(
+                f"Scan agent at '{agent_url}' returned HTTP {response.status_code}: {response.text}"
+            )
+        data = response.json()
+        return dict(data) if isinstance(data, dict) else {}
+
 
 scan_agent_client = ScanAgentClient()

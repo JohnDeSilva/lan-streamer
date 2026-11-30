@@ -931,7 +931,7 @@ class SeasonDetailView(QWidget):
                         tmdb_id,
                         season_number,
                     )
-                    raw = tmdb_client.get_episodes(int(tmdb_id), season_number)
+                    raw = self._get_tmdb_episodes(int(tmdb_id), season_number)
                     for ep in raw:
                         episodes.append(
                             {
@@ -994,7 +994,7 @@ class SeasonDetailView(QWidget):
         )
         if search_text and not season_has_no_number:
             try:
-                results = tmdb_client.search_series_full(search_text)
+                results = self._search_tmdb_series(search_text)
             except (
                 requests.exceptions.RequestException,
                 OSError,
@@ -1014,7 +1014,11 @@ class SeasonDetailView(QWidget):
                     else None
                 )
                 dialog = TmdbSearchResultsDialog(
-                    results, season_name, self, existing_mapped_ids=existing_ids
+                    results,
+                    season_name,
+                    self,
+                    existing_mapped_ids=existing_ids,
+                    agent_url=self._get_remote_agent_url(),
                 )
                 if dialog.exec() == QDialog.DialogCode.Accepted:
                     series_id = dialog.selected_id()
@@ -1038,7 +1042,7 @@ class SeasonDetailView(QWidget):
             return
 
         try:
-            results = tmdb_client.search_series_full(query)
+            results = self._search_tmdb_series(query)
         except Exception as exc:
             logger.exception("Failed to search TMDB")
             QMessageBox.warning(
@@ -1070,6 +1074,7 @@ class SeasonDetailView(QWidget):
             self._current_season_name or "",
             self,
             existing_mapped_ids=existing_ids,
+            agent_url=self._get_remote_agent_url(),
         )
         if dialog.exec() == QDialog.DialogCode.Accepted:
             series_id = dialog.selected_id()
@@ -1090,7 +1095,7 @@ class SeasonDetailView(QWidget):
             return
 
         try:
-            results = tmdb_client.search_series_full(query)
+            results = self._search_tmdb_series(query)
         except Exception as exc:
             logger.exception("Failed to search TMDB")
             QMessageBox.warning(self, "Search Failed", f"Could not search TMDB: {exc}")
@@ -1118,6 +1123,7 @@ class SeasonDetailView(QWidget):
             self._current_season_name or "",
             self,
             existing_mapped_ids=existing_ids,
+            agent_url=self._get_remote_agent_url(),
         )
         if dialog.exec() == QDialog.DialogCode.Accepted:
             series_id = dialog.selected_id()
@@ -1144,7 +1150,7 @@ class SeasonDetailView(QWidget):
             return
 
         try:
-            raw_episodes = tmdb_client.get_episodes(series_id, season_number)
+            raw_episodes = self._get_tmdb_episodes(series_id, season_number)
         except Exception as exc:
             logger.exception("Failed to fetch TMDB episodes for ID %s", series_id)
             QMessageBox.warning(
@@ -1176,7 +1182,7 @@ class SeasonDetailView(QWidget):
             title,
         )
         try:
-            raw_episodes = tmdb_client.get_episodes(series_id, season_number)
+            raw_episodes = self._get_tmdb_episodes(series_id, season_number)
         except Exception as exc:
             logger.exception("Failed to fetch TMDB episodes for ID %s", series_id)
             QMessageBox.warning(
@@ -1429,6 +1435,10 @@ class SeasonDetailView(QWidget):
         for path_key, update_data in updates.items():
             entry_dict = dict(update_data)
             entry_dict["path"] = path_key
+            if "tmdb_name" in update_data and "name" not in entry_dict:
+                entry_dict["name"] = update_data["tmdb_name"]
+            if "tmdb_number" in update_data and "episode_number" not in entry_dict:
+                entry_dict["episode_number"] = update_data["tmdb_number"]
             mappings_for_agent.append(entry_dict)
         self.controller.sync_episode_metadata_mappings_to_agents(
             library_name, mappings_for_agent
@@ -1545,6 +1555,38 @@ class SeasonDetailView(QWidget):
             ):
                 logger.debug("Could not check MAL status on agent '%s'", agent_url)
         return bool(myanimelist_client.is_configured())
+
+    def _search_tmdb_series(self, query: str) -> list[dict[str, Any]]:
+        """Search TMDB series via the remote agent when available, else locally."""
+        agent_url = self._get_remote_agent_url()
+        if agent_url:
+            try:
+                from lan_streamer.services.scan_agent_client import scan_agent_client
+
+                return scan_agent_client.search_tmdb_metadata(
+                    agent_url, query, media_type="series"
+                )
+            except Exception:
+                if not tmdb_client.is_configured():
+                    raise
+        return list(tmdb_client.search_series_full(query))
+
+    def _get_tmdb_episodes(
+        self, tmdb_identifier: int | str, season_number: int
+    ) -> list[dict[str, Any]]:
+        """Fetch TMDB episodes via the remote agent when available, else locally."""
+        agent_url = self._get_remote_agent_url()
+        if agent_url:
+            try:
+                from lan_streamer.services.scan_agent_client import scan_agent_client
+
+                return scan_agent_client.get_tmdb_season_episodes(
+                    agent_url, tmdb_identifier, season_number
+                )
+            except Exception:
+                if not tmdb_client.is_configured():
+                    raise
+        return list(tmdb_client.get_episodes(int(tmdb_identifier), season_number))
 
     def _search_mal_anime(self, query: str) -> list[dict[str, Any]]:
         """Search MyAnimeList via the remote agent when available, else locally."""
@@ -2095,9 +2137,13 @@ class SeasonDetailView(QWidget):
             season_name,
         )
 
-        db.save_library(
-            self.controller.current_library_name, self.controller.cached_library_data
+        library_name = self.controller.current_library_name
+        is_pure_remote = (
+            hasattr(self.controller, "_is_pure_remote_library")
+            and self.controller._is_pure_remote_library(library_name) is True
         )
+        if not is_pure_remote:
+            db.save_library(library_name, self.controller.cached_library_data)
         self.controller.library_loaded.emit()
 
         # Synchronize manual MAL mappings to remote scan agents

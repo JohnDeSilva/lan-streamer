@@ -365,34 +365,58 @@ def get_subtitles(
 @subtitles_router.get("/services/subtitles/search")
 def search_subtitles(
     session: Session = Depends(get_database_session),
-    media_type: str = Query(pattern="^(episode|movie)$"),
-    media_id: int = Query(),
+    media_type: str | None = Query(default=None, pattern="^(episode|movie)$"),
+    media_id: int | None = Query(default=None),
+    query: str | None = Query(default=None, max_length=200),
+    tmdb_id: int | None = Query(default=None, ge=1),
+    season_number: int | None = Query(default=None, ge=0),
+    episode_number: int | None = Query(default=None, ge=0),
     language: str = Query(default="en", max_length=10),
 ) -> list[dict[str, Any]]:
-    """Search OpenSubtitles for an episode/movie by its TMDB identifier."""
-    tmdb_identifier, season_number, episode_number, display_name = _subtitle_context(
-        session, media_type, media_id
-    )
-    if tmdb_identifier is None:
-        raise HTTPException(status_code=404, detail="Media item has no TMDB identifier")
+    """Search OpenSubtitles for an episode/movie via TMDB context or explicit query."""
+    resolved_tmdb_id: int | None = tmdb_id
+    resolved_season = season_number
+    resolved_episode = episode_number
+    resolved_query = query.strip() if query else None
+
+    if resolved_tmdb_id is None and resolved_query is None:
+        if media_type is None or media_id is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Provide either media_type + media_id, tmdb_id, or query",
+            )
+        tmdb_identifier, ctx_season, ctx_episode, display_name = _subtitle_context(
+            session, media_type, media_id
+        )
+        if tmdb_identifier is None:
+            raise HTTPException(
+                status_code=404, detail="Media item has no TMDB identifier"
+            )
+        if str(tmdb_identifier).isdigit():
+            resolved_tmdb_id = int(tmdb_identifier)
+        else:
+            resolved_query = display_name
+        if resolved_season is None:
+            resolved_season = ctx_season
+        if resolved_episode is None:
+            resolved_episode = ctx_episode
+
     from lan_streamer.providers.opensubtitles import (
         OpenSubtitlesClient,
     )
 
     client = OpenSubtitlesClient()
-    numeric_tmdb_identifier = (
-        int(tmdb_identifier) if str(tmdb_identifier).isdigit() else None
-    )
     results = client.search_subtitles(
-        tmdb_id=numeric_tmdb_identifier,
-        query=display_name if numeric_tmdb_identifier is None else None,
-        season_number=season_number,
-        episode_number=episode_number,
+        tmdb_id=resolved_tmdb_id,
+        query=resolved_query if resolved_tmdb_id is None else None,
+        season_number=resolved_season,
+        episode_number=resolved_episode,
         languages=language,
     )
-    for result in results:
-        result["media_type"] = media_type
-        result["media_id"] = media_id
+    if media_type is not None and media_id is not None:
+        for result in results:
+            result["media_type"] = media_type
+            result["media_id"] = media_id
     return results
 
 
