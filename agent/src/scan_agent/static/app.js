@@ -543,8 +543,10 @@ async function showSeriesDetail(seriesId) {
                 <div style="margin-top: 1.5rem;">
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; flex-wrap: wrap; gap: 0.5rem;">
                         <h4 style="margin: 0;">${escapeHtml(season.name || "Season " + season.season_number)}</h4>
-                        <div style="display: flex; align-items: center; gap: 0.5rem;">
+                        <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                            ${season.myanimelist_id ? `<span class="badge badge-info">MAL: ${season.myanimelist_id}</span>` : ""}
                             <span class="badge ${seasonStats.isWatched ? 'badge-success' : (seasonStats.watchedEpisodes > 0 ? 'badge-info' : '')}">${seasonStats.watchedEpisodes}/${seasonStats.totalEpisodes} Watched</span>
+                            <button class="btn btn-secondary btn-xs btn-match-season-mal" data-season-id="${season.id}">Match MAL</button>
                             <button class="btn btn-secondary btn-xs btn-toggle-season-watched" data-season-id="${season.id}" data-watched="${seasonStats.isWatched ? 'true' : 'false'}">
                                 ${seasonStats.isWatched ? "Mark Season as Unwatched" : "Mark Season as Watched"}
                             </button>
@@ -629,6 +631,16 @@ async function showSeriesDetail(seriesId) {
             };
         });
 
+        document.querySelectorAll(".btn-match-season-mal").forEach((button) => {
+            button.onclick = () => {
+                const seasonId = parseInt(button.getAttribute("data-season-id"), 10);
+                const season = (item.seasons || []).find((entry) => entry.id === seasonId);
+                if (season) {
+                    openMalSeasonMatchModal(item, season);
+                }
+            };
+        });
+
         document.getElementById("btnOpenTmdbMatch").onclick = () => openTmdbMatchModal("series", item.id, item.name || item.folder_name);
         document.getElementById("btnOpenRename").onclick = () => openRenameModal("series", item.id);
         document.getElementById("btnOpenManualMapper").onclick = () => openManualMapperModal(item);
@@ -706,6 +718,98 @@ async function showMovieDetail(movieId) {
         }
     } catch (error) {
         showAlert(`Failed loading movie details: ${error.message}`, "error");
+    }
+}
+
+// -------------------------------------------------------------
+// MyAnimeList Season Match Modal
+// -------------------------------------------------------------
+let malMatchTarget = null;
+
+function openMalSeasonMatchModal(seriesItem, seasonItem) {
+    malMatchTarget = {
+        seriesId: seriesItem.id,
+        seasonId: seasonItem.id,
+        seasonNumber: seasonItem.season_number,
+        seasonName: seasonItem.name || `Season ${seasonItem.season_number}`,
+    };
+    const seriesTitle = seriesItem.name || seriesItem.folder_name || "";
+    const queryInput = document.getElementById("malMatchSearchQuery");
+    const startInput = document.getElementById("malMatchStartEpisode");
+    const targetLabel = document.getElementById("malMatchTargetLabel");
+    const tbody = document.getElementById("malMatchResultsBody");
+    if (queryInput) {
+        queryInput.value = seasonItem.season_number > 1
+            ? `${seriesTitle} Season ${seasonItem.season_number}`
+            : seriesTitle;
+    }
+    if (startInput) {
+        startInput.value = "1";
+    }
+    if (targetLabel) {
+        targetLabel.textContent = `${seriesTitle} — ${malMatchTarget.seasonName}${seasonItem.myanimelist_id ? ` (Current MAL ID: ${seasonItem.myanimelist_id})` : ""}`;
+    }
+    if (tbody) {
+        tbody.innerHTML = "";
+    }
+    openModal("malMatchModal");
+}
+
+async function searchMalForSeason() {
+    const queryInput = document.getElementById("malMatchSearchQuery");
+    const query = queryInput ? queryInput.value.trim() : "";
+    if (!query || !malMatchTarget) {
+        return;
+    }
+    const tbody = document.getElementById("malMatchResultsBody");
+    if (tbody) {
+        tbody.innerHTML = '<tr><td colspan="6">Searching MyAnimeList...</td></tr>';
+    }
+    try {
+        const response = await api.searchMalAnime(query);
+        const results = response && Array.isArray(response.results) ? response.results : [];
+        if (!tbody) return;
+        tbody.innerHTML = "";
+        if (results.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6">No MyAnimeList entries found</td></tr>';
+            return;
+        }
+        results.forEach((entry) => {
+            const row = document.createElement("tr");
+            const titleText = entry.english_title && entry.english_title !== entry.title
+                ? `${escapeHtml(entry.title)} (${escapeHtml(entry.english_title)})`
+                : escapeHtml(entry.title || "");
+            row.innerHTML = `
+                <td>${entry.id}</td>
+                <td><strong>${titleText}</strong></td>
+                <td>${escapeHtml(entry.media_type || "-")}</td>
+                <td>${entry.num_episodes || "-"}</td>
+                <td>${escapeHtml(entry.start_date || "-")}</td>
+                <td><button type="button" class="btn btn-primary btn-sm" data-mal-id="${entry.id}">Match</button></td>
+            `;
+            row.querySelector("button").onclick = () => applyMalSeasonMatch(entry.id);
+            tbody.appendChild(row);
+        });
+    } catch (error) {
+        if (tbody) {
+            tbody.innerHTML = `<tr><td colspan="6" style="color: var(--accent-red);">${escapeHtml(error.message)}</td></tr>`;
+        }
+    }
+}
+
+async function applyMalSeasonMatch(animeId) {
+    if (!malMatchTarget) {
+        return;
+    }
+    const startInput = document.getElementById("malMatchStartEpisode");
+    const startingEpisode = startInput ? Math.max(1, parseInt(startInput.value, 10) || 1) : 1;
+    try {
+        await api.matchMalSeason(malMatchTarget.seasonId, animeId, startingEpisode);
+        closeModal("malMatchModal");
+        showAlert(`Season matched to MyAnimeList ID ${animeId}!`, "success");
+        await showSeriesDetail(malMatchTarget.seriesId);
+    } catch (error) {
+        showAlert(`Failed matching season to MyAnimeList: ${error.message}`, "error");
     }
 }
 
@@ -1712,6 +1816,18 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("tmdbSearchQuery").onkeydown = (e) => {
         if (e.key === "Enter") searchTmdb();
     };
+
+    // MAL Season Match modal
+    const btnMalMatchSearch = document.getElementById("btnMalMatchSearch");
+    if (btnMalMatchSearch) {
+        btnMalMatchSearch.onclick = searchMalForSeason;
+    }
+    const malMatchSearchQuery = document.getElementById("malMatchSearchQuery");
+    if (malMatchSearchQuery) {
+        malMatchSearchQuery.onkeydown = (e) => {
+            if (e.key === "Enter") searchMalForSeason();
+        };
+    }
 
     // Rename modal
     document.getElementById("btnPreviewRename").onclick = loadRenamePreview;
