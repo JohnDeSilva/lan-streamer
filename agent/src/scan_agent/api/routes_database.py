@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from typing import TYPE_CHECKING, Any
+from typing import cast as typing_cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -33,6 +34,7 @@ from scan_agent.db.repository import (
 )
 
 if TYPE_CHECKING:
+    from sqlalchemy.engine import CursorResult
     from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -213,7 +215,7 @@ def execute_sql_query(
         raise HTTPException(status_code=422, detail="SQL query cannot be empty")
     logger.info("Executing database console SQL: %s", sql_text)
     try:
-        result = session.execute(text(sql_text))
+        result = typing_cast("CursorResult[Any]", session.execute(text(sql_text)))
         if result.returns_rows:
             column_names = list(result.keys())
             raw_rows = result.fetchall()
@@ -260,8 +262,11 @@ def update_table_row(
         raise HTTPException(status_code=422, detail="No editable columns provided")
 
     try:
-        result = session.execute(
-            update(table).where(*predicates).values(**filtered_updates)
+        result = typing_cast(
+            "CursorResult[Any]",
+            session.execute(
+                update(table).where(*predicates).values(**filtered_updates)
+            ),
         )
         session.flush()
     except SQLAlchemyError as error:
@@ -352,7 +357,10 @@ def delete_table_row(
         logger.info("Database console deleted movie id=%s", movie_row.id)
         return {"deleted": 1}
 
-    result = session.execute(sqlalchemy_delete(table).where(*predicates))
+    result = typing_cast(
+        "CursorResult[Any]",
+        session.execute(sqlalchemy_delete(table).where(*predicates)),
+    )
     session.flush()
     if not result.rowcount:
         raise HTTPException(status_code=404, detail="Row not found")
