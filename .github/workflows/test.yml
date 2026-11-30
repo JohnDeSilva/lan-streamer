@@ -23,16 +23,65 @@ jobs:
 
   # Desktop (containerized) test suites -------------------------------------------------
   test-desktop-ubuntu:
-    name: Test Desktop (Ubuntu)
+    name: Test Desktop (Ubuntu, shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip ci]')
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Run desktop unit tests (shard ${{ matrix.shard }}/4)
+        env:
+          PYTEST_SHARD_COUNT: "4"
+          PYTEST_SHARD_INDEX: ${{ matrix.shard }}
+        run: TEST_OS=ubuntu make test-desktop
+
+      - name: Upload shard coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-coverage-${{ matrix.shard }}
+          path: coverage-results/ubuntu.coverage
+
+  test-desktop-coverage:
+    name: Verify Desktop Coverage (>=90%)
+    runs-on: ubuntu-latest
+    needs: test-desktop-ubuntu
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip ci]')
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Run desktop unit tests with coverage check
-        run: TEST_OS=ubuntu make test-desktop
+      - name: Download shard coverage artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-coverage-*
+          path: coverage-results
+          merge-multiple: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Combine coverage and enforce threshold
+        run: |
+          uv run --no-project --with coverage coverage combine coverage-results/*/*.coverage
+          uv run --no-project --with coverage coverage report --fail-under=90
+
+  validate-desktop-ubuntu:
+    name: Validate Desktop Executable (Ubuntu)
+    runs-on: ubuntu-latest
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip ci]')
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
 
       - name: Validate executable runs
         run: TEST_OS=ubuntu make validate-executable
@@ -79,6 +128,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
       - name: Sync desktop and agent environments
         run: |
