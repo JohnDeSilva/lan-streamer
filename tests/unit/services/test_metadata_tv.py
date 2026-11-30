@@ -1760,8 +1760,8 @@ class TestProcessEpisodeFile:
         )
         assert result["date_added"] == 1234567890.0
 
-    def test_ctime_fallback_on_oserror(self, tmp_path: Path) -> None:
-        """When ``os.path.getctime`` raises OSError, ``date_added`` defaults to 0."""
+    def test_mtime_fallback_on_oserror(self, tmp_path: Path) -> None:
+        """When ``os.path.getmtime`` raises OSError, ``date_added`` defaults to 0."""
         from lan_streamer.services.metadata_episode import _process_episode_file
 
         ep = self._make_episode_file(tmp_path, episode_name="S01E01.mkv")
@@ -1773,7 +1773,7 @@ class TestProcessEpisodeFile:
             "_tmdb_series_id": "",
         }
 
-        with patch("os.path.getctime", side_effect=OSError("permission denied")):
+        with patch("os.path.getmtime", side_effect=OSError("permission denied")):
             result = _process_episode_file(
                 episode_file=ep,
                 season_name="Season 1",
