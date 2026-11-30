@@ -64,7 +64,8 @@ jobs:
           else
             echo "Current version is already stable: ${CURRENT_VERSION}."
             if git rev-parse "v${CURRENT_VERSION}" >/dev/null 2>&1; then
-              if [[ "$PR_HEAD_REF" == dependabot/* ]] && { [[ "$PR_TITLE" =~ ^fix(\([^)]+\))?(!)?: ]] || git log "v${CURRENT_VERSION}..HEAD" --pretty=%s | grep -qE '^fix(\([^)]+\))?(!)?:'; }; then
+              FIX_COMMIT_REGEX='^fix(\([^)]+\))?(!)?:'
+              if [[ "$PR_HEAD_REF" == dependabot/* ]] && { [[ "$PR_TITLE" =~ $FIX_COMMIT_REGEX ]] || git log "v${CURRENT_VERSION}..HEAD" --pretty=%s | grep -qE "$FIX_COMMIT_REGEX"; }; then
                 echo "Merged Dependabot PR (${PR_HEAD_REF}) includes a fix commit. Bumping patch version..."
                 bump_and_publish_release "--increment PATCH"
               else
