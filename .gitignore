@@ -221,6 +221,7 @@ lan-streamer.log.*
 library.db
 
 coverage-results/*
+metrics/
 # this is a sym link pointing to the actual test libraries directory, which is not tracked by git
 test_libraries
 # config directory and file used for make run
