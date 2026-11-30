@@ -156,4 +156,25 @@ export const api = {
         }),
     disconnectMal: () =>
         request("/services/myanimelist/auth/disconnect", { method: "POST" }),
+
+    // Database Explorer
+    getDatabaseTables: () => request("/database/tables"),
+    getDatabaseTableRows: (tableName, params = {}) => {
+        const search = new URLSearchParams(params).toString();
+        return request(`/database/tables/${encodeURIComponent(tableName)}/rows${search ? "?" + search : ""}`);
+    },
+    executeDatabaseQuery: (sql) =>
+        request("/database/query", { method: "POST", body: { sql } }),
+    updateDatabaseRow: (tableName, primaryKey, updates) =>
+        request(`/database/tables/${encodeURIComponent(tableName)}/rows`, {
+            method: "PATCH",
+            body: { primary_key: primaryKey, updates },
+        }),
+    deleteDatabaseRow: (tableName, primaryKey) =>
+        request(`/database/tables/${encodeURIComponent(tableName)}/rows`, {
+            method: "DELETE",
+            body: { primary_key: primaryKey },
+        }),
+    cleanupDatabase: () =>
+        request("/database/cleanup", { method: "POST" }),
 };

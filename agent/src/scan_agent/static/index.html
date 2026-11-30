@@ -20,6 +20,7 @@
             <button class="nav-tab" data-tab="logs">Logs</button>
             <button class="nav-tab" data-tab="browse">Browse</button>
             <button class="nav-tab" data-tab="config">Configuration</button>
+            <button class="nav-tab" data-tab="database">Database</button>
         </nav>
     </header>
 
@@ -338,6 +339,71 @@
                 </form>
             </div>
         </section>
+
+        <!-- 6. Database Explorer Tab -->
+        <section id="tab-database" class="tab-pane">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem; gap: 0.75rem; flex-wrap: wrap;">
+                <h2>Database Explorer</h2>
+                <button id="btnCleanupDatabase" class="btn btn-secondary">Clean Up Orphaned Records</button>
+            </div>
+
+            <div class="card">
+                <h3>Browse &amp; Edit Tables</h3>
+                <div class="form-row" style="align-items: flex-end; margin-bottom: 1rem;">
+                    <div class="form-group" style="flex: 2; margin-bottom: 0;">
+                        <label for="dbTableSelect">Table</label>
+                        <select id="dbTableSelect" class="form-control"></select>
+                    </div>
+                    <div class="form-group" style="flex: 3; margin-bottom: 0;">
+                        <label for="dbRowSearch">Filter Rows</label>
+                        <input type="text" id="dbRowSearch" class="form-control" placeholder="Search any column...">
+                    </div>
+                    <div class="form-group" style="margin-bottom: 0;">
+                        <button id="btnDbRefresh" class="btn btn-secondary">Refresh</button>
+                    </div>
+                </div>
+
+                <div class="table-container" style="max-height: 460px; overflow: auto;">
+                    <table id="dbRowsTable">
+                        <thead id="dbRowsHead"></thead>
+                        <tbody id="dbRowsBody">
+                            <tr><td style="color: var(--text-muted);">Select a table to inspect rows.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 0.85rem;">
+                    <span id="dbPageInfo" style="color: var(--text-secondary); font-size: 0.85rem;">0 rows</span>
+                    <div style="display: flex; gap: 0.5rem;">
+                        <button id="btnDbPrevPage" class="btn btn-secondary btn-sm">Previous</button>
+                        <button id="btnDbNextPage" class="btn btn-secondary btn-sm">Next</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>SQL Console</h3>
+                <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.75rem;">
+                    <button type="button" class="btn btn-secondary btn-sm db-sql-preset" data-sql="SELECT * FROM libraries;">Libraries</button>
+                    <button type="button" class="btn btn-secondary btn-sm db-sql-preset" data-sql="SELECT id, library_id, folder_name, name, tmdb_identifier FROM series ORDER BY name;">Series</button>
+                    <button type="button" class="btn btn-secondary btn-sm db-sql-preset" data-sql="SELECT id, library_id, folder_name, name, tmdb_identifier FROM movies ORDER BY name;">Movies</button>
+                    <button type="button" class="btn btn-secondary btn-sm db-sql-preset" data-sql="SELECT name, count(*) AS count FROM series GROUP BY name HAVING count > 1;">Duplicate Series Names</button>
+                </div>
+                <div class="form-group">
+                    <textarea id="dbSqlInput" class="form-control" rows="4" style="font-family: monospace;" placeholder="SELECT * FROM libraries;"></textarea>
+                </div>
+                <div style="display: flex; align-items: center; gap: 1rem;">
+                    <button id="btnDbRunQuery" class="btn btn-primary">Run SQL</button>
+                    <span id="dbQueryResultMeta" style="color: var(--text-secondary); font-size: 0.85rem;"></span>
+                </div>
+                <div id="dbQueryResultContainer" class="table-container" style="margin-top: 1rem; max-height: 360px; overflow: auto; display: none;">
+                    <table id="dbQueryResultTable">
+                        <thead id="dbQueryResultHead"></thead>
+                        <tbody id="dbQueryResultBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
     </main>
 
     <!-- Modal: Add / Edit Library -->
@@ -569,6 +635,25 @@
             <div class="modal-footer">
                 <button class="btn btn-secondary" data-close="manualMapperModal">Cancel</button>
                 <button id="btnApplyManualMappings" class="btn btn-primary">Apply Manual Mappings</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal: Edit Database Row -->
+    <div id="dbEditModal" class="modal-backdrop">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-header">
+                <h3 id="dbEditModalTitle">Edit Row</h3>
+                <button class="close-btn" data-close="dbEditModal">&times;</button>
+            </div>
+            <div class="modal-body">
+                <form id="dbEditForm">
+                    <div id="dbEditFields" style="max-height: 440px; overflow-y: auto;"></div>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" data-close="dbEditModal">Cancel</button>
+                <button id="btnSaveDbRow" class="btn btn-primary">Save Changes</button>
             </div>
         </div>
     </div>
