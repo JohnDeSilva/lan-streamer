@@ -51,8 +51,9 @@ function closeModal(modalId) {
 // Tab Switching
 function switchTab(tabName) {
     currentTab = tabName;
+    const activeNavTab = tabName === "media-detail" ? "browse" : tabName;
     document.querySelectorAll(".nav-tab").forEach((btn) => {
-        btn.classList.toggle("active", btn.dataset.tab === tabName);
+        btn.classList.toggle("active", btn.dataset.tab === activeNavTab);
     });
     document.querySelectorAll(".tab-pane").forEach((pane) => {
         pane.classList.toggle("active", pane.id === `tab-${tabName}`);
@@ -631,7 +632,10 @@ async function showSeriesDetail(seriesId) {
         document.getElementById("btnOpenTmdbMatch").onclick = () => openTmdbMatchModal("series", item.id, item.name || item.folder_name);
         document.getElementById("btnOpenRename").onclick = () => openRenameModal("series", item.id);
         document.getElementById("btnOpenManualMapper").onclick = () => openManualMapperModal(item);
-        openModal("mediaDetailModal");
+        switchTab("media-detail");
+        if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+            window.scrollTo(0, 0);
+        }
     } catch (error) {
         showAlert(`Failed loading series details: ${error.message}`, "error");
     }
@@ -696,7 +700,10 @@ async function showMovieDetail(movieId) {
         };
 
         document.getElementById("btnOpenTmdbMatch").onclick = () => openTmdbMatchModal("movie", item.id, item.name || item.folder_name);
-        openModal("mediaDetailModal");
+        switchTab("media-detail");
+        if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+            window.scrollTo(0, 0);
+        }
     } catch (error) {
         showAlert(`Failed loading movie details: ${error.message}`, "error");
     }
@@ -1601,6 +1608,10 @@ document.addEventListener("DOMContentLoaded", () => {
     document.querySelectorAll(".nav-tab").forEach((btn) => {
         btn.onclick = () => switchTab(btn.dataset.tab);
     });
+    const btnBackToBrowse = document.getElementById("btnBackToBrowse");
+    if (btnBackToBrowse) {
+        btnBackToBrowse.onclick = () => switchTab("browse");
+    }
 
     // Close Modals
     document.querySelectorAll("[data-close]").forEach((btn) => {

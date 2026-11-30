@@ -301,11 +301,10 @@ def test_html_configuration_tab_ui_elements() -> None:
 
 
 def test_html_all_modals_and_close_targets() -> None:
-    """Verify all 7 modals exist with dialog structure and close targets."""
+    """Verify all 6 modals exist with dialog structure and close targets."""
     collector = _parse_html_elements()
     expected_modals = [
         "libraryModal",
-        "mediaDetailModal",
         "tmdbMatchModal",
         "renameModal",
         "folderBrowserModal",
@@ -609,14 +608,14 @@ const document = {
             });
         }
         if (sel === "[data-close]") {
-            return ["libraryModal", "mediaDetailModal", "tmdbMatchModal", "renameModal", "folderBrowserModal", "manualMapperModal"].map(function(m) {
+            return ["libraryModal", "tmdbMatchModal", "renameModal", "folderBrowserModal", "manualMapperModal"].map(function(m) {
                 const el = getOrCreateElement("close-" + m, "BUTTON");
                 el.dataset.close = m;
                 return el;
             });
         }
         if (sel === ".tab-pane") {
-            return ["dashboard", "libraries", "scan", "logs", "browse", "config"].map(function(t) {
+            return ["dashboard", "libraries", "scan", "logs", "browse", "media-detail", "config"].map(function(t) {
                 return getOrCreateElement("tab-" + t, "SECTION");
             });
         }
@@ -713,13 +712,12 @@ def test_v8_navigation_tabs_switching(engine: MiniRacer) -> None:
 
 
 def test_v8_modal_open_and_close(engine: MiniRacer) -> None:
-    """Verify openModal and closeModal add/remove the 'open' class on all 6 modals."""
+    """Verify openModal and closeModal add/remove the 'open' class on all 5 modals."""
     result = _load_app_in_v8(
         engine,
         """
         const modals = [
             "libraryModal",
-            "mediaDetailModal",
             "tmdbMatchModal",
             "renameModal",
             "folderBrowserModal",
@@ -738,7 +736,6 @@ def test_v8_modal_open_and_close(engine: MiniRacer) -> None:
     )
     for modal_identifier in [
         "libraryModal",
-        "mediaDetailModal",
         "tmdbMatchModal",
         "renameModal",
         "folderBrowserModal",
@@ -1233,6 +1230,73 @@ def test_v8_mal_clear_secret_button_and_display(engine: MiniRacer) -> None:
     assert state["payloads"] == [{"clear_myanimelist_client_secret": True}]
     assert state["hiddenAfterClear"] is True
     assert state["valueAfterClear"] == ""
+
+
+def test_v8_series_detail_opens_page_and_back_returns_to_browse(
+    engine: MiniRacer,
+) -> None:
+    """Verify showSeriesDetail switches to tab-media-detail and Back returns to browse."""
+    html_text = _read_static_file("index.html")
+    assert 'id="tab-media-detail"' in html_text
+    assert 'id="btnBackToBrowse"' in html_text
+
+    _load_app_in_v8(
+        engine,
+        """
+        api.getSeriesDetail = async function(id) {
+            return {
+                id: id,
+                name: "Example Series",
+                folder_name: "Example Series",
+                overview: "Test overview",
+                seasons: []
+            };
+        };
+        api.listSeries = async function() { return []; };
+        api.listMovies = async function() { return []; };
+        api.getLibraries = async function() { return []; };
+        if (__domListeners["DOMContentLoaded"]) {
+            __domListeners["DOMContentLoaded"]();
+        }
+        showSeriesDetail(42);
+        return { ok: true };
+        """,
+    )
+
+    detail_state = json.loads(
+        engine.eval(
+            """
+            JSON.stringify({
+                currentTab: currentTab,
+                detailActive: getOrCreateElement("tab-media-detail").classList.contains("active"),
+                browseActive: getOrCreateElement("tab-browse").classList.contains("active"),
+                navBrowseActive: getOrCreateElement("nav-browse").classList.contains("active"),
+                detailTitle: getOrCreateElement("detailTitle").textContent
+            });
+            """
+        )
+    )
+    assert detail_state["currentTab"] == "media-detail"
+    assert detail_state["detailActive"] is True
+    assert detail_state["browseActive"] is False
+    assert detail_state["navBrowseActive"] is True
+    assert detail_state["detailTitle"] == "Example Series"
+
+    engine.eval('getOrCreateElement("btnBackToBrowse").onclick();')
+    back_state = json.loads(
+        engine.eval(
+            """
+            JSON.stringify({
+                currentTab: currentTab,
+                detailActive: getOrCreateElement("tab-media-detail").classList.contains("active"),
+                browseActive: getOrCreateElement("tab-browse").classList.contains("active")
+            });
+            """
+        )
+    )
+    assert back_state["currentTab"] == "browse"
+    assert back_state["detailActive"] is False
+    assert back_state["browseActive"] is True
 
 
 def test_v8_folder_browser_supports_multiple_root_paths(engine: MiniRacer) -> None:
