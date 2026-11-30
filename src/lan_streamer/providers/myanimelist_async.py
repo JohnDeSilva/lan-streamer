@@ -19,6 +19,16 @@ from lan_streamer.system.config import config
 logger = logging.getLogger(__name__)
 
 
+def _mask_identifier(value: str) -> str:
+    """Return a masked representation of a client identifier for safe logging."""
+    cleaned = value.strip()
+    if not cleaned:
+        return "<empty>"
+    if len(cleaned) <= 8:
+        return f"*** (len={len(cleaned)})"
+    return f"{cleaned[:4]}...{cleaned[-4:]} (len={len(cleaned)})"
+
+
 class AsyncMyAnimeListClient:
     """Async client for interacting with the MyAnimeList API v2.
 
@@ -62,17 +72,32 @@ class AsyncMyAnimeListClient:
     async def exchange_auth_code(
         self, code: str, code_verifier: str
     ) -> tuple[bool, str]:
-        logger.info("Exchanging MAL authorization code for tokens...")
+        client_id = (config.myanimelist_client_id or "").strip()
+        client_secret = (config.myanimelist_client_secret or "").strip()
+        cleaned_code = code.strip()
+        cleaned_verifier = code_verifier.strip()
+        redirect_uri = "http://localhost/"
+        logger.info(
+            "Exchanging MAL authorization code for tokens "
+            "(client_id=%s, has_client_secret=%s, client_secret_length=%d, "
+            "code_length=%d, code_verifier_length=%d, redirect_uri=%s)...",
+            _mask_identifier(client_id),
+            bool(client_secret),
+            len(client_secret),
+            len(cleaned_code),
+            len(cleaned_verifier),
+            redirect_uri,
+        )
         url = "https://myanimelist.net/v1/oauth2/token"
         data: dict[str, Any] = {
-            "client_id": config.myanimelist_client_id.strip(),
+            "client_id": client_id,
             "grant_type": "authorization_code",
-            "code": code.strip(),
-            "code_verifier": code_verifier.strip(),
-            "redirect_uri": "http://localhost/",
+            "code": cleaned_code,
+            "code_verifier": cleaned_verifier,
+            "redirect_uri": redirect_uri,
         }
-        if config.myanimelist_client_secret.strip():
-            data["client_secret"] = config.myanimelist_client_secret.strip()
+        if client_secret:
+            data["client_secret"] = client_secret
 
         try:
             session = await self._http_client._get_session()
@@ -80,6 +105,7 @@ class AsyncMyAnimeListClient:
                 url, data=data, timeout=aiohttp.ClientTimeout(total=15)
             ) as response:
                 if response.status != 200:
+                    raw_body = await response.text()
                     try:
                         error_data = await response.json()
                         error_msg = (
@@ -89,10 +115,31 @@ class AsyncMyAnimeListClient:
                             or str(error_data)
                         )
                     except ValueError, TypeError:
-                        error_msg = await response.text()
+                        error_msg = raw_body
                     logger.error(
-                        f"MyAnimeList token exchange failed ({response.status}): {error_msg}"
+                        "MyAnimeList token exchange failed (%s): %s | raw_response=%s",
+                        response.status,
+                        error_msg,
+                        raw_body[:500],
                     )
+                    if response.status == 401:
+                        if not client_secret:
+                            hint = (
+                                "No Client Secret is configured — if your MyAnimeList app is "
+                                "registered as App Type 'Web', enter your Client Secret and try again; "
+                                "if it is 'Other', verify your Client ID."
+                            )
+                        else:
+                            hint = (
+                                "Verify that your Client ID and Client Secret match your MyAnimeList app "
+                                "(if your app is registered as App Type 'Other', clear the Client Secret "
+                                "and try again)."
+                            )
+                        logger.error("MAL 401 diagnostic hint: %s", hint)
+                        return (
+                            False,
+                            f"Authentication failed (401): {error_msg}. {hint}",
+                        )
                     return (
                         False,
                         f"Authentication failed ({response.status}): {error_msg}",

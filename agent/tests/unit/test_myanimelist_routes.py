@@ -108,3 +108,63 @@ def test_watch_event_triggers_agent_mal_update(tmp_path: Path) -> None:
         )
         assert resp.status_code == 201
         mock_push.assert_called_once_with(5555, 3)
+
+
+def test_mal_config_whitespace_secret_ignored_and_clear_works(tmp_path: Path) -> None:
+    client, config, _ = _build_test_client(tmp_path)
+
+    resp = client.put(
+        "/api/v1/config",
+        json={
+            "myanimelist_client_id": "  client-123  ",
+            "myanimelist_client_secret": "   ",
+        },
+    )
+    assert resp.status_code == 200
+    assert config.myanimelist_client_id == "client-123"
+    assert config.myanimelist_client_secret == ""
+    assert resp.json()["myanimelist_client_secret"] == ""
+
+    client.put("/api/v1/config", json={"myanimelist_client_secret": "real-secret"})
+    assert config.myanimelist_client_secret == "real-secret"
+
+    clear_resp = client.put(
+        "/api/v1/config", json={"clear_myanimelist_client_secret": True}
+    )
+    assert clear_resp.status_code == 200
+    assert config.myanimelist_client_secret == ""
+    assert clear_resp.json()["myanimelist_client_secret"] == ""
+
+
+def test_mal_auth_exchange_extracts_bare_code_param_and_logs(
+    tmp_path: Path, caplog
+) -> None:
+    client, config, _ = _build_test_client(tmp_path)
+    config.set("myanimelist_client_id", "abcdef1234567890")
+
+    mock_mal = MagicMock()
+    mock_mal.is_configured.return_value = True
+    mock_mal.generate_auth_url.return_value = "https://myanimelist.example.invalid/auth"
+    mock_mal.exchange_auth_code.return_value = (
+        False,
+        "Authentication failed (401): Client authentication failed",
+    )
+
+    with (
+        patch("scan_agent.api.routes_mal._myanimelist_client", return_value=mock_mal),
+        caplog.at_level("INFO", logger="scan_agent.api.routes_mal"),
+    ):
+        url_resp = client.post("/api/v1/services/myanimelist/auth/url")
+        assert url_resp.status_code == 200
+
+        exchange_resp = client.post(
+            "/api/v1/services/myanimelist/auth/exchange",
+            json={"code": "code=bare-code-456&state=xyz"},
+        )
+        assert exchange_resp.status_code == 400
+        mock_mal.exchange_auth_code.assert_called_once()
+        assert mock_mal.exchange_auth_code.call_args[0][0] == "bare-code-456"
+
+    assert "Starting MAL auth code exchange" in caplog.text
+    assert "MAL auth code exchange failed" in caplog.text
+    assert "abcdef1234567890" not in caplog.text
