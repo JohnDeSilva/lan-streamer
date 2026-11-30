@@ -495,6 +495,9 @@ class Controller(QObject):
                         self._remote_sync_emit_signal[single_library_name] = True
                     elif self._should_refresh_remote_library(single_library_name):
                         self._queue_remote_sync(single_library_name, emit_signal=True)
+                        single_library_data = self._remote_library_memory_cache.get(
+                            single_library_name, single_library_data
+                        )
             else:
                 if single_library_config.get("type", "tv") == "movie":
                     single_library_data = self._db.load_movie_library(
@@ -508,6 +511,9 @@ class Controller(QObject):
                         self._remote_sync_emit_signal[single_library_name] = True
                     elif self._should_refresh_remote_library(single_library_name):
                         self._queue_remote_sync(single_library_name, emit_signal=True)
+                        single_library_data = self._remote_library_memory_cache.get(
+                            single_library_name, single_library_data
+                        )
 
             loaded_libraries.append((single_library_name, single_library_data))
 
