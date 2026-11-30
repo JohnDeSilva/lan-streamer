@@ -10,7 +10,7 @@ test-front:
 	PYTHONPATH=../src:src uv run pytest --no-cov tests/frontend
 
 test-back:
-	PYTHONPATH=../src:src uv run pytest tests --ignore=tests/frontend
+	PYTHONPATH=../src:src uv run pytest -n auto tests --ignore=tests/frontend
 
 format:
 	uv run ruff format .

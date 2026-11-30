@@ -68,8 +68,10 @@ check-lint:
 setup-git-hooks:
 	$(PRE_COMMIT) install --hook-type commit-msg --hook-type pre-push --hook-type pre-commit
 
+COV_FAIL_UNDER := $(if $(PYTEST_SHARD_COUNT),0,90)
+
 test-local:
-	LAN_STREAMER_DB=./test_library.db PYTHONPATH=src QT_QPA_PLATFORM=offscreen $(PYTEST) -n auto --cov-fail-under=90 -m "not load" tests/
+	LAN_STREAMER_DB=./test_library.db PYTHONPATH=src QT_QPA_PLATFORM=offscreen $(PYTEST) -n auto --cov-fail-under=$(COV_FAIL_UNDER) -m "not load" tests/
 	rm -f ./test_library.db ./test_library.db-wal ./test_library.db-shm
 
 build-test-image:
@@ -89,7 +91,7 @@ build-agent-test-image:
 ifeq ($(UNAME_S),Linux)
 test-desktop: build-test-image
 	$(CONTAINER_ENGINE) rm -f lan-streamer-test-$(TEST_OS)-run || true
-	$(CONTAINER_ENGINE) run --name lan-streamer-test-$(TEST_OS)-run lan-streamer-test-$(TEST_OS):$(GIT_HASH) make test-local; \
+	$(CONTAINER_ENGINE) run -e PYTEST_SHARD_INDEX=$(PYTEST_SHARD_INDEX) -e PYTEST_SHARD_COUNT=$(PYTEST_SHARD_COUNT) --name lan-streamer-test-$(TEST_OS)-run lan-streamer-test-$(TEST_OS):$(GIT_HASH) make test-local; \
 	EXIT_CODE=$$?; \
 	mkdir -p ./coverage-results; \
 	$(CONTAINER_ENGINE) cp lan-streamer-test-$(TEST_OS)-run:/app/.coverage ./coverage-results/$(TEST_OS).coverage || true; \

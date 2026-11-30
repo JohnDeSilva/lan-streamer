@@ -40,6 +40,24 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ["LAN_STREAMER_TESTING"] = "1"
 
 
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
+    """Select a deterministic shard of collected tests when PYTEST_SHARD_* is set."""
+    shard_count_raw = os.environ.get("PYTEST_SHARD_COUNT")
+    shard_index_raw = os.environ.get("PYTEST_SHARD_INDEX")
+    if not shard_count_raw or not shard_index_raw:
+        return
+    shard_count = int(shard_count_raw)
+    shard_index = int(shard_index_raw)
+    if shard_count > 1:
+        items[:] = [
+            item
+            for item_index, item in enumerate(items)
+            if item_index % shard_count == shard_index
+        ]
+
+
 class MockVLC:
     __name__ = "vlc"
 
