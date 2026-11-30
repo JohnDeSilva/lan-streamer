@@ -1,3 +1,9 @@
+## v0.67.1 (2026-11-30)
+
+### Fix
+
+- **dev-dependency**: bump commitizen from 4.19.2 to 4.20.0
+
 ## v0.67.0 (2026-11-30)
 
 ### Feat
