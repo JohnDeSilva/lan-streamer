@@ -1358,11 +1358,16 @@ class Controller(QObject):
             from lan_streamer.services.watch_outbox_service import watch_outbox_service
 
             outbox_events: list[dict[str, Any]] = []
+            seen_targets: set[tuple[str, str]] = set()
             for file_path in file_paths:
                 agent_targets = self._find_agent_sources_and_remotes_for_path(
                     file_path, target_libraries
                 )
                 for agent_url, remote_path in agent_targets:
+                    target_key = (agent_url, remote_path)
+                    if target_key in seen_targets:
+                        continue
+                    seen_targets.add(target_key)
                     outbox_events.append(
                         {
                             "agent_url": agent_url,
