@@ -1840,6 +1840,65 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     };
 
+    // Database Explorer & SQL Console bindings
+    const dbTableSelect = document.getElementById("dbTableSelect");
+    if (dbTableSelect) {
+        dbTableSelect.onchange = () => {
+            dbCurrentOffset = 0;
+            loadDatabaseTableRows();
+        };
+    }
+    const dbRowSearch = document.getElementById("dbRowSearch");
+    if (dbRowSearch) {
+        dbRowSearch.oninput = debounce(() => {
+            dbCurrentOffset = 0;
+            loadDatabaseTableRows();
+        }, 300);
+    }
+    const btnDbRefresh = document.getElementById("btnDbRefresh");
+    if (btnDbRefresh) btnDbRefresh.onclick = loadDatabaseTab;
+    const btnDbPrevPage = document.getElementById("btnDbPrevPage");
+    if (btnDbPrevPage) {
+        btnDbPrevPage.onclick = () => {
+            dbCurrentOffset = Math.max(0, dbCurrentOffset - dbPageLimit);
+            loadDatabaseTableRows();
+        };
+    }
+    const btnDbNextPage = document.getElementById("btnDbNextPage");
+    if (btnDbNextPage) {
+        btnDbNextPage.onclick = () => {
+            dbCurrentOffset += dbPageLimit;
+            loadDatabaseTableRows();
+        };
+    }
+    const dbRowsBody = document.getElementById("dbRowsBody");
+    if (dbRowsBody) {
+        dbRowsBody.onclick = (event) => {
+            const button = event.target.closest("button[data-db-action]");
+            if (!button) return;
+            const rowIndex = Number.parseInt(button.dataset.rowIndex, 10);
+            if (button.dataset.dbAction === "edit") {
+                openDbEditModal(rowIndex);
+            } else if (button.dataset.dbAction === "delete") {
+                deleteDbRow(rowIndex);
+            }
+        };
+    }
+    const btnSaveDbRow = document.getElementById("btnSaveDbRow");
+    if (btnSaveDbRow) btnSaveDbRow.onclick = saveDbEditRow;
+    const btnDbRunQuery = document.getElementById("btnDbRunQuery");
+    if (btnDbRunQuery) btnDbRunQuery.onclick = runDbSqlQuery;
+    const btnCleanupDatabase = document.getElementById("btnCleanupDatabase");
+    if (btnCleanupDatabase) btnCleanupDatabase.onclick = runDbCleanup;
+    document.querySelectorAll(".db-sql-preset").forEach((presetBtn) => {
+        presetBtn.onclick = () => {
+            const sqlInput = document.getElementById("dbSqlInput");
+            if (sqlInput) {
+                sqlInput.value = presetBtn.dataset.sql || "";
+            }
+        };
+    });
+
     // Initial load
     initSSE();
     loadDashboard();
@@ -2103,63 +2162,3 @@ async function runDbCleanup() {
         showAlert(`Cleanup failed: ${error.message}`, "error");
     }
 }
-
-document.addEventListener("DOMContentLoaded", () => {
-    const dbTableSelect = document.getElementById("dbTableSelect");
-    if (dbTableSelect) {
-        dbTableSelect.onchange = () => {
-            dbCurrentOffset = 0;
-            loadDatabaseTableRows();
-        };
-    }
-    const dbRowSearch = document.getElementById("dbRowSearch");
-    if (dbRowSearch) {
-        dbRowSearch.oninput = debounce(() => {
-            dbCurrentOffset = 0;
-            loadDatabaseTableRows();
-        }, 300);
-    }
-    const btnDbRefresh = document.getElementById("btnDbRefresh");
-    if (btnDbRefresh) btnDbRefresh.onclick = loadDatabaseTab;
-    const btnDbPrevPage = document.getElementById("btnDbPrevPage");
-    if (btnDbPrevPage) {
-        btnDbPrevPage.onclick = () => {
-            dbCurrentOffset = Math.max(0, dbCurrentOffset - dbPageLimit);
-            loadDatabaseTableRows();
-        };
-    }
-    const btnDbNextPage = document.getElementById("btnDbNextPage");
-    if (btnDbNextPage) {
-        btnDbNextPage.onclick = () => {
-            dbCurrentOffset += dbPageLimit;
-            loadDatabaseTableRows();
-        };
-    }
-    const dbRowsBody = document.getElementById("dbRowsBody");
-    if (dbRowsBody) {
-        dbRowsBody.onclick = (event) => {
-            const button = event.target.closest("button[data-db-action]");
-            if (!button) return;
-            const rowIndex = Number.parseInt(button.dataset.rowIndex, 10);
-            if (button.dataset.dbAction === "edit") {
-                openDbEditModal(rowIndex);
-            } else if (button.dataset.dbAction === "delete") {
-                deleteDbRow(rowIndex);
-            }
-        };
-    }
-    const btnSaveDbRow = document.getElementById("btnSaveDbRow");
-    if (btnSaveDbRow) btnSaveDbRow.onclick = saveDbEditRow;
-    const btnDbRunQuery = document.getElementById("btnDbRunQuery");
-    if (btnDbRunQuery) btnDbRunQuery.onclick = runDbSqlQuery;
-    const btnCleanupDatabase = document.getElementById("btnCleanupDatabase");
-    if (btnCleanupDatabase) btnCleanupDatabase.onclick = runDbCleanup;
-    document.querySelectorAll(".db-sql-preset").forEach((presetBtn) => {
-        presetBtn.onclick = () => {
-            const sqlInput = document.getElementById("dbSqlInput");
-            if (sqlInput) {
-                sqlInput.value = presetBtn.dataset.sql || "";
-            }
-        };
-    });
-});
