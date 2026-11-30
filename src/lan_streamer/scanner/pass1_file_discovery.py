@@ -109,9 +109,9 @@ def _scan_season_files(season_directory: Path) -> list[dict[str, Any]]:
                 file_path = Path(entry.path)
                 path_str = str(file_path.absolute())
                 try:
-                    ctime = file_path.stat().st_ctime
+                    file_mtime = file_path.stat().st_mtime
                 except OSError:
-                    ctime = 0.0
+                    file_mtime = 0.0
                 parsed_list = _parse_multi_episode_numbers(entry.name)
                 if parsed_list:
                     for season_num, ep_num in parsed_list:
@@ -121,7 +121,7 @@ def _scan_season_files(season_directory: Path) -> list[dict[str, Any]]:
                                 "name": entry.name,
                                 "season_number": season_num,
                                 "episode_number": ep_num,
-                                "date_added": ctime,
+                                "date_added": file_mtime,
                                 "versions": [get_stub_file_info(path_str)],
                             }
                         )
@@ -133,7 +133,7 @@ def _scan_season_files(season_directory: Path) -> list[dict[str, Any]]:
                             "name": entry.name,
                             "season_number": parsed[0] if parsed else 0,
                             "episode_number": parsed[1] if parsed else 0,
-                            "date_added": ctime,
+                            "date_added": file_mtime,
                             "versions": [get_stub_file_info(path_str)],
                         }
                     )
@@ -611,15 +611,15 @@ def scan_movie_pass1(
         )
 
     try:
-        ctime = video_file.stat().st_ctime
+        file_mtime = video_file.stat().st_mtime
     except OSError:
-        ctime = 0.0
+        file_mtime = 0.0
 
     movie_data: dict[str, Any] = {
         "name": movie_directory.name,
         "path": path_str,
         "movie_directory_path": str(movie_directory.absolute()),
-        "date_added": ctime,
+        "date_added": file_mtime,
         "versions": versions,
         "_changed": True,
         "default_path": existing_movie_data.get("default_path")

@@ -707,9 +707,18 @@ def _apply_episode_fields(
     if resolved_episode_number is not None:
         episode.tmdb_number = int(resolved_episode_number)
     raw_date_added = episode_data.get("date_added")
-    episode.date_added = (
+    new_date_added = (
         int(raw_date_added) if raw_date_added is not None else episode.date_added or 0
     )
+    if episode.date_added != new_date_added:
+        logger.info(
+            "Updating episode date_added for '%s' (path=%s): %s -> %s",
+            episode.name or episode_data.get("name"),
+            episode_data.get("path"),
+            episode.date_added,
+            new_date_added,
+        )
+    episode.date_added = new_date_added
     episode.air_date = episode_data.get("air_date") or episode.air_date
     episode.runtime = episode_data.get("runtime") or episode.runtime or 0
     if "myanimelist_anime_id" in episode_data:

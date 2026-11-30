@@ -1227,3 +1227,32 @@ def test_upsert_episodes_avoids_episode_number_unique_constraint_collision(
         stats = upsert_library(session, {**payload, "items": updated})
         assert stats["series"] == 1
         assert stats["episodes"] == 3
+
+
+def test_upsert_series_preserves_and_derives_date_added(
+    database_engine, agent_config, scanned_series_data
+) -> None:
+    """Series.date_added must be derived from episodes and never wiped to None on rescan."""
+    initial_data = copy.deepcopy(scanned_series_data)
+    initial_season = next(iter(initial_data["Test Show"]["seasons"].values()))
+    for episode in initial_season["episodes"]:
+        episode["date_added"] = 1700000000.0
+    initial_data["Test Show"]["metadata"].pop("date_added", None)
+
+    payload = _tv_library_payload(agent_config, initial_data)
+    with get_session(database_engine) as session:
+        upsert_library(session, payload)
+        series_row = session.scalars(select(Series)).first()
+        assert series_row is not None
+        assert series_row.date_added == 1700000000.0
+
+    # Subsequent scan with no date_added in metadata or episodes must preserve existing date_added.
+    rescan_data = copy.deepcopy(scanned_series_data)
+    rescan_data["Test Show"]["metadata"].pop("date_added", None)
+    for episode in next(iter(rescan_data["Test Show"]["seasons"].values()))["episodes"]:
+        episode.pop("date_added", None)
+    with get_session(database_engine) as session:
+        upsert_library(session, _tv_library_payload(agent_config, rescan_data))
+        series_row = session.scalars(select(Series)).first()
+        assert series_row is not None
+        assert series_row.date_added == 1700000000.0

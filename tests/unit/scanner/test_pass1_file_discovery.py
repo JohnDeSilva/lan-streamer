@@ -392,16 +392,20 @@ class TestScanSeasonFiles:
         assert results[0]["versions"][0]["path"] == results[0]["path"]
         assert results[0]["versions"][0]["video_type"] == "MKV"
 
-    def test_date_added_from_ctime(self, tmp_path: Path) -> None:
-        """date_added is set from the file's ctime."""
+    def test_date_added_from_mtime(self, tmp_path: Path) -> None:
+        """date_added is set from the file's modification time (st_mtime)."""
+        import os
+
         season_dir = tmp_path / "Season 1"
         season_dir.mkdir()
         episode_file = season_dir / "S01E01.mkv"
         episode_file.touch()
+        expected_mtime = 1700000000.0
+        os.utime(episode_file, (expected_mtime, expected_mtime))
 
         results = _scan_season_files(season_dir)
         assert len(results) == 1
-        assert results[0]["date_added"] > 0
+        assert results[0]["date_added"] == expected_mtime
 
     def test_merges_duplicate_episode_files(self, tmp_path: Path) -> None:
         """Two files for the same episode number are merged into one entry with both versions."""
