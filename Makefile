@@ -74,16 +74,18 @@ test-local:
 	LAN_STREAMER_DB=./test_library.db PYTHONPATH=src QT_QPA_PLATFORM=offscreen $(PYTEST) -n auto --cov-fail-under=$(COV_FAIL_UNDER) -m "not load" tests/
 	rm -f ./test_library.db ./test_library.db-wal ./test_library.db-shm
 
+DOCKER_CACHE_FLAGS ?=
+
 build-test-image:
 	@if [ -z "$$($(CONTAINER_ENGINE) images -q lan-streamer-test-$(TEST_OS):$(GIT_HASH) 2>/dev/null)" ] || [ -n "$$(git status --porcelain 2>/dev/null)" ]; then \
-		$(CONTAINER_ENGINE) build --build-arg TEST_OS_VERSION=$(TEST_OS_VERSION) -t lan-streamer-test-$(TEST_OS):$(GIT_HASH) -f $(DOCKERFILE) . ; \
+		$(CONTAINER_ENGINE) build $(DOCKER_CACHE_FLAGS) --build-arg TEST_OS_VERSION=$(TEST_OS_VERSION) -t lan-streamer-test-$(TEST_OS):$(GIT_HASH) -f $(DOCKERFILE) . ; \
 	else \
 		echo "Image lan-streamer-test-$(TEST_OS):$(GIT_HASH) already exists and workspace is clean. Skipping build."; \
 	fi
 
 build-agent-test-image:
 	@if [ -z "$$($(CONTAINER_ENGINE) images -q lan-streamer-agent-test:$(GIT_HASH) 2>/dev/null)" ] || [ -n "$$(git status --porcelain 2>/dev/null)" ]; then \
-		$(CONTAINER_ENGINE) build -t lan-streamer-agent-test:$(GIT_HASH) -f docker/Dockerfile.agent-test . ; \
+		$(CONTAINER_ENGINE) build $(DOCKER_CACHE_FLAGS) -t lan-streamer-agent-test:$(GIT_HASH) -f docker/Dockerfile.agent-test . ; \
 	else \
 		echo "Image lan-streamer-agent-test:$(GIT_HASH) already exists and workspace is clean. Skipping build."; \
 	fi
