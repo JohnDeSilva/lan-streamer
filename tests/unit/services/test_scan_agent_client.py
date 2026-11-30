@@ -783,3 +783,81 @@ def test_sync_watch_events_tags_events_with_client_identifier() -> None:
     posted_events = mock_post.call_args[1]["json"]
     assert posted_events[0]["client_id"] == DESKTOP_CLIENT_IDENTIFIER
     assert posted_events[0]["path"] == "/media/a.mkv"
+
+
+def test_tmdb_proxy_endpoints() -> None:
+    client = ScanAgentClient()
+
+    search_resp = MagicMock()
+    search_resp.status_code = 200
+    search_resp.json.return_value = {"matches": [{"id": 100, "name": "Test Show"}]}
+    with patch("requests.get", return_value=search_resp) as mock_get:
+        matches = client.search_tmdb_metadata(
+            "http://127.0.0.1:8800", "Test Show", media_type="series", limit=15
+        )
+        assert matches == [{"id": 100, "name": "Test Show"}]
+        assert (
+            "http://127.0.0.1:8800/api/v1/services/metadata/search"
+            in mock_get.call_args[0][0]
+        )
+
+    seasons_resp = MagicMock()
+    seasons_resp.status_code = 200
+    seasons_resp.json.return_value = {"seasons": [{"season_number": 1}]}
+    with patch("requests.get", return_value=seasons_resp) as mock_get:
+        seasons = client.get_tmdb_series_seasons("http://127.0.0.1:8800", 100)
+        assert seasons == [{"season_number": 1}]
+        assert (
+            mock_get.call_args[0][0]
+            == "http://127.0.0.1:8800/api/v1/services/metadata/tmdb/series/100/seasons"
+        )
+
+    episodes_resp = MagicMock()
+    episodes_resp.status_code = 200
+    episodes_resp.json.return_value = {"episodes": [{"episode_number": 1}]}
+    with patch("requests.get", return_value=episodes_resp) as mock_get:
+        episodes = client.get_tmdb_season_episodes("http://127.0.0.1:8800", 100, 2)
+        assert episodes == [{"episode_number": 1}]
+        assert (
+            mock_get.call_args[0][0]
+            == "http://127.0.0.1:8800/api/v1/services/metadata/tmdb/series/100/episodes?season_number=2"
+        )
+
+
+def test_subtitle_proxy_endpoints() -> None:
+    client = ScanAgentClient()
+
+    search_resp = MagicMock()
+    search_resp.status_code = 200
+    search_resp.json.return_value = [{"attributes": {"language": "en"}}]
+    with patch("requests.get", return_value=search_resp) as mock_get:
+        results = client.search_subtitles(
+            agent_url="http://127.0.0.1:8800",
+            media_type="episode",
+            media_id=42,
+            query="Show S01E01",
+            language="en",
+        )
+        assert len(results) == 1
+        assert (
+            mock_get.call_args[0][0]
+            == "http://127.0.0.1:8800/api/v1/services/subtitles/search"
+        )
+        assert mock_get.call_args[1]["params"]["media_id"] == 42
+
+    download_resp = MagicMock()
+    download_resp.status_code = 200
+    download_resp.json.return_value = {"path": "/media/Show/S01E01.en.srt"}
+    with patch("requests.post", return_value=download_resp) as mock_post:
+        saved = client.download_subtitle(
+            agent_url="http://127.0.0.1:8800",
+            file_identifier=99,
+            media_type="episode",
+            media_id=42,
+            language="en",
+        )
+        assert saved["path"] == "/media/Show/S01E01.en.srt"
+        assert (
+            mock_post.call_args[0][0]
+            == "http://127.0.0.1:8800/api/v1/services/subtitles/99/download"
+        )

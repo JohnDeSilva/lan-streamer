@@ -47,6 +47,7 @@ class TmdbSearchResultsDialog(QDialog):
         current_season_name: str = "",
         parent: QWidget | None = None,
         existing_mapped_ids: set[int] | None = None,
+        agent_url: str | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("TMDB Series Search Results")
@@ -59,6 +60,7 @@ class TmdbSearchResultsDialog(QDialog):
         self._cached_thumbnails: dict[str, QIcon] = {}
         self._pending_thumbnails: list[tuple[int, str]] = []
         self._existing_mapped_ids: set[int] = existing_mapped_ids or set()
+        self._agent_url: str | None = agent_url
 
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
@@ -211,7 +213,24 @@ class TmdbSearchResultsDialog(QDialog):
     def _resolve_season_number(self, series_id: int) -> int:
         """Auto-match the best season for the current season name."""
         try:
-            seasons = tmdb_client.get_seasons(series_id)
+            if self._agent_url:
+                from lan_streamer.services.scan_agent_client import (
+                    ScanAgentConnectionError,
+                    scan_agent_client,
+                )
+
+                try:
+                    seasons = scan_agent_client.get_tmdb_series_seasons(
+                        self._agent_url, series_id
+                    )
+                except ScanAgentConnectionError:
+                    seasons = (
+                        tmdb_client.get_seasons(series_id)
+                        if tmdb_client.is_configured()
+                        else []
+                    )
+            else:
+                seasons = tmdb_client.get_seasons(series_id)
         except requests.exceptions.RequestException, RuntimeError:
             seasons = []
         if not seasons:

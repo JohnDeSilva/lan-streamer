@@ -489,3 +489,46 @@ def test_jellyfin_match_dialog_search_null_api_fields(mock_match_controller, qtb
         assert dialog.results_table.item(0, 1).text() == ""
         assert dialog.results_table.item(0, 2).text() == ""
         assert dialog.results_table.item(0, 3).text() == ""
+
+
+def test_metadata_match_dialog_uses_agent_search_when_configured(
+    mock_match_controller, qtbot
+):
+    config.libraries = {
+        "RemoteAnime": {
+            "type": "anime",
+            "management_type": "remote",
+            "agent_url": "http://127.0.0.1:8800",
+        }
+    }
+    mock_match_controller.current_library_name = "RemoteAnime"
+    mock_results = [
+        {
+            "id": 95959,
+            "name": "Agent Found Anime",
+            "first_air_date": "2023-09-29",
+            "overview": "Found via agent",
+            "poster_path": "/poster.jpg",
+        }
+    ]
+
+    with (
+        patch(
+            "lan_streamer.services.scan_agent_client.scan_agent_client.search_tmdb_metadata",
+            return_value=mock_results,
+        ) as mock_agent_search,
+        patch(
+            "lan_streamer.ui_views.dialogs.metadata_match.tmdb_client.search_series_full"
+        ) as mock_local_search,
+    ):
+        dialog = MetadataMatchDialog("Frieren", mock_match_controller)
+        qtbot.addWidget(dialog)
+        dialog.execute_search()
+
+    mock_agent_search.assert_called_once_with(
+        "http://127.0.0.1:8800", "Frieren", media_type="series"
+    )
+    mock_local_search.assert_not_called()
+    assert dialog.results_table.rowCount() == 1
+    assert dialog.results_table.item(0, 0).text() == "95959"
+    assert dialog.results_table.item(0, 1).text() == "Agent Found Anime"

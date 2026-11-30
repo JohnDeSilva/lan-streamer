@@ -110,6 +110,20 @@ class SubtitleSearchDialog(QDialog):
             )
         )
 
+    def _get_remote_agent_url(self) -> str | None:
+        """Return the configured remote scan agent URL for the current library, if any."""
+        from lan_streamer.system.config import config, get_library_sources
+
+        library_name = getattr(self.controller, "current_library_name", "")
+        library_config = config.libraries.get(library_name, {})
+        if not isinstance(library_config, dict):
+            return None
+        for source_entry in get_library_sources(library_config):
+            if source_entry.get("type") == "agent" and source_entry.get("agent_url"):
+                return str(source_entry["agent_url"])
+        agent_url = library_config.get("agent_url")
+        return str(agent_url) if agent_url else None
+
     def _on_search_clicked(self) -> None:
         query = self.query_edit.text().strip()
         langs = self.lang_edit.text().strip()
@@ -135,13 +149,60 @@ class SubtitleSearchDialog(QDialog):
             season_num = self.media_record.get("season_number")
             episode_num = self.media_record.get("tmdb_number")
 
-        self.results = opensubtitles_client.search_subtitles(
-            query=query if not tmdb_id else None,
-            tmdb_id=tmdb_id,
-            season_number=season_num,
-            episode_number=episode_num,
-            languages=langs,
-        )
+        agent_url = self._get_remote_agent_url()
+        if agent_url:
+            from lan_streamer.services.scan_agent_client import (
+                ScanAgentConnectionError,
+                scan_agent_client,
+            )
+
+            media_id_raw = self.media_record.get("id")
+            media_id = (
+                int(media_id_raw)
+                if media_id_raw is not None and str(media_id_raw).isdigit()
+                else None
+            )
+            try:
+                self.results = scan_agent_client.search_subtitles(
+                    agent_url=agent_url,
+                    media_type="movie" if self.is_movie else "episode",
+                    media_id=media_id,
+                    query=query if not tmdb_id else None,
+                    tmdb_id=tmdb_id,
+                    season_number=season_num,
+                    episode_number=episode_num,
+                    language=langs or "en",
+                )
+            except ScanAgentConnectionError as error:
+                logger.warning(
+                    "Agent subtitle search failed on '%s', falling back if local credentials exist: %s",
+                    agent_url,
+                    error,
+                )
+                from lan_streamer.system.config import config
+
+                if not config.opensubtitles_api_key:
+                    QMessageBox.warning(
+                        self,
+                        "Search",
+                        f"Could not search subtitles via agent: {error}",
+                    )
+                    return
+                self.results = opensubtitles_client.search_subtitles(
+                    query=query if not tmdb_id else None,
+                    tmdb_id=tmdb_id,
+                    season_number=season_num,
+                    episode_number=episode_num,
+                    languages=langs,
+                )
+        else:
+            self.results = opensubtitles_client.search_subtitles(
+                query=query if not tmdb_id else None,
+                tmdb_id=tmdb_id,
+                season_number=season_num,
+                episode_number=episode_num,
+                languages=langs,
+            )
         logger.info(f"SubtitleSearchDialog search found {len(self.results)} subtitles")
 
         self.results_table.setRowCount(0)
@@ -184,6 +245,44 @@ class SubtitleSearchDialog(QDialog):
             )
             QMessageBox.warning(self, "Download", "No file ID found for this subtitle.")
             return
+
+        lang = subtitle_data.get("attributes", {}).get("language", "en")
+        agent_url = self._get_remote_agent_url()
+        media_id_raw = self.media_record.get("id")
+        if agent_url and media_id_raw is not None and str(media_id_raw).isdigit():
+            from lan_streamer.services.scan_agent_client import (
+                ScanAgentConnectionError,
+                scan_agent_client,
+            )
+
+            try:
+                saved = scan_agent_client.download_subtitle(
+                    agent_url=agent_url,
+                    file_identifier=int(file_id),
+                    media_type="movie" if self.is_movie else "episode",
+                    media_id=int(media_id_raw),
+                    language=lang,
+                )
+                saved_path = saved.get("path", "")
+                logger.info(
+                    "SubtitleSearchDialog downloaded subtitle via agent to '%s'",
+                    saved_path,
+                )
+                QMessageBox.information(
+                    self,
+                    "Download",
+                    f"Subtitle saved via agent to:\n{saved_path}",
+                )
+                self.accept()
+                return
+            except ScanAgentConnectionError as error:
+                logger.exception("SubtitleSearchDialog failed downloading via agent")
+                QMessageBox.critical(
+                    self,
+                    "Download",
+                    f"Failed to download subtitle via agent: {error}",
+                )
+                return
 
         download_url = opensubtitles_client.get_download_link(file_id)
         if not download_url:
