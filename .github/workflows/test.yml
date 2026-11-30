@@ -35,10 +35,14 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
       - name: Run desktop unit tests (shard ${{ matrix.shard }}/4)
         env:
           PYTEST_SHARD_COUNT: "4"
           PYTEST_SHARD_INDEX: ${{ matrix.shard }}
+          DOCKER_CACHE_FLAGS: "--load --cache-from=type=gha,scope=desktop-ubuntu --cache-to=type=gha,mode=max,scope=desktop-ubuntu"
         run: TEST_OS=ubuntu make test-desktop
 
       - name: Upload shard coverage
@@ -83,7 +87,12 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
       - name: Validate executable runs
+        env:
+          DOCKER_CACHE_FLAGS: "--load --cache-from=type=gha,scope=desktop-ubuntu --cache-to=type=gha,mode=max,scope=desktop-ubuntu"
         run: TEST_OS=ubuntu make validate-executable
 
   # Agent (containerized) test suites ---------------------------------------------------
@@ -96,7 +105,12 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
       - name: Run agent backend tests with coverage check (containerized)
+        env:
+          DOCKER_CACHE_FLAGS: "--load --cache-from=type=gha,scope=agent-test --cache-to=type=gha,mode=max,scope=agent-test"
         run: make test-agent-back
 
   test-agent-front:
@@ -108,7 +122,12 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
       - name: Run agent frontend JS tests (containerized)
+        env:
+          DOCKER_CACHE_FLAGS: "--load --cache-from=type=gha,scope=agent-test --cache-to=type=gha,mode=max,scope=agent-test"
         run: make test-agent-front
 
   # End-to-end (live desktop + remote agent) integration tests -------------------------
