@@ -26,10 +26,13 @@ if TYPE_CHECKING:
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 AGENT_PYTHON = PROJECT_ROOT / "agent" / ".venv" / "bin" / "python"
 
-pytestmark = pytest.mark.skipif(
-    not AGENT_PYTHON.exists(),
-    reason="agent/.venv/bin/python is required for live remote agent subprocess tests",
-)
+pytestmark = [
+    pytest.mark.skipif(
+        not AGENT_PYTHON.exists(),
+        reason="agent/.venv/bin/python is required for live remote agent subprocess tests",
+    ),
+    pytest.mark.timeout(20),
+]
 
 
 def _find_free_port() -> int:
@@ -75,6 +78,8 @@ class _LiveAgentProcess:
         self.database_path = tmp_path / "agent.db"
         self.cache_dir = tmp_path / "agent_cache"
         self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.log_path = tmp_path / "agent.log"
+        self._log_handle: Any = None
         self.process: subprocess.Popen[str] | None = None
 
         agent_config = {
@@ -103,6 +108,7 @@ class _LiveAgentProcess:
         env["SCAN_AGENT_CONFIG"] = str(self.config_path)
         env["PYTHONPATH"] = f"{PROJECT_ROOT / 'src'}:{PROJECT_ROOT / 'agent' / 'src'}"
         env.pop("LAN_STREAMER_DB", None)
+        self._log_handle = self.log_path.open("w", encoding="utf-8")
         self.process = subprocess.Popen(
             [
                 str(AGENT_PYTHON),
@@ -114,13 +120,15 @@ class _LiveAgentProcess:
                 "127.0.0.1",
                 "--port",
                 str(self.port),
+                "--timeout-graceful-shutdown",
+                "1",
                 "--log-level",
                 "warning",
             ],
             cwd=str(PROJECT_ROOT / "agent"),
             env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stdout=self._log_handle,
+            stderr=subprocess.STDOUT,
             text=True,
         )
         try:
@@ -130,16 +138,18 @@ class _LiveAgentProcess:
             raise
 
     def stop(self) -> None:
-        if self.process is None:
-            return
-        if self.process.poll() is None:
-            self.process.terminate()
-            try:
-                self.process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait(timeout=5)
-        self.process = None
+        if self.process is not None:
+            if self.process.poll() is None:
+                self.process.terminate()
+                try:
+                    self.process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    self.process.kill()
+                    self.process.wait(timeout=3)
+            self.process = None
+        if self._log_handle is not None:
+            self._log_handle.close()
+            self._log_handle = None
 
 
 @pytest.fixture
