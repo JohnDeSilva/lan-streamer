@@ -1370,8 +1370,19 @@ class Controller(QObject):
                     )
 
             if outbox_events:
+                logger.info(
+                    "Enqueuing %d watch-sync outbox event(s) (watched=%s)",
+                    len(outbox_events),
+                    watched,
+                )
                 enqueue_watch_sync_events(outbox_events)
                 watch_outbox_service.drain_all_due()
+            else:
+                logger.debug(
+                    "No remote agent targets resolved for %d path(s) (watched=%s)",
+                    len(file_paths),
+                    watched,
+                )
 
         async def run_async_task() -> None:
             from lan_streamer.system.async_utils import run_in_executor
@@ -1776,7 +1787,18 @@ class Controller(QObject):
 
         watched = newest_event.get("watched")
         if watched is not None:
-            cached_item["watched"] = bool(watched)
+            previous_watched = bool(cached_item.get("watched"))
+            new_watched = bool(watched)
+            if previous_watched != new_watched:
+                logger.info(
+                    "Applying remote watch event to cached item '%s': watched %s -> %s "
+                    "(last_played_at=%s)",
+                    cached_path or next(iter(candidate_paths)),
+                    previous_watched,
+                    new_watched,
+                    newest_event["last_played_at"],
+                )
+            cached_item["watched"] = new_watched
         position_seconds = newest_event.get("position_seconds")
         if position_seconds is not None:
             cached_item["last_played_position"] = int(position_seconds)

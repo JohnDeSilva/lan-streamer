@@ -723,6 +723,7 @@ def _merge_episodes_by_number(
             # Reconcile watched status and playback offset
             existing_last_played = existing_entry.get("last_played_at") or 0
             incoming_last_played = episode.get("last_played_at") or 0
+            previous_watched = bool(existing_entry.get("watched"))
             if incoming_last_played > existing_last_played:
                 existing_entry["watched"] = bool(episode.get("watched"))
                 existing_entry["last_played_at"] = episode.get("last_played_at")
@@ -742,6 +743,16 @@ def _merge_episodes_by_number(
                     existing_entry["last_played_position"] = episode.get(
                         "last_played_position"
                     )
+            if bool(existing_entry.get("watched")) != previous_watched:
+                logger.info(
+                    "merge_series_data changed episode watched status for '%s': %s -> %s "
+                    "(existing_last_played=%s, incoming_last_played=%s)",
+                    existing_entry.get("path") or existing_entry.get("name"),
+                    previous_watched,
+                    bool(existing_entry.get("watched")),
+                    existing_last_played,
+                    incoming_last_played,
+                )
 
             # Reconcile episode metadata maps
             if not existing_entry.get("tmdb_episode_identifier") and episode.get(
