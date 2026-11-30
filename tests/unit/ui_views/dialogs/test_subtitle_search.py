@@ -342,3 +342,79 @@ def test_subtitle_search_dialog_download_edge_cases(
             mock_critical.assert_called_once()
             args = mock_critical.call_args[0]
             assert "Error saving subtitle" in args[2]
+
+
+def test_subtitle_search_and_download_uses_agent_when_configured(qtbot) -> None:
+    from unittest.mock import MagicMock
+
+    controller = MagicMock()
+    controller.current_library_name = "RemoteTV"
+    controller.cached_library_data = {"Remote Show": {"metadata": {"tmdb_id": "100"}}}
+    media_record = {
+        "id": 42,
+        "season_number": 1,
+        "tmdb_number": 2,
+        "path": "/mnt/tv/Remote Show/S01E02.mkv",
+    }
+
+    with patch(
+        "lan_streamer.system.config.config.libraries",
+        {
+            "RemoteTV": {
+                "type": "tv",
+                "management_type": "remote",
+                "agent_url": "http://127.0.0.1:8800",
+            }
+        },
+    ):
+        dialog = SubtitleSearchDialog(
+            "Remote Show", media_record, controller, is_movie=False
+        )
+        qtbot.addWidget(dialog)
+
+        mock_results = [
+            {
+                "attributes": {
+                    "language": "en",
+                    "release": "Remote.Show.S01E02.WEB",
+                    "ratings": 9.0,
+                    "download_count": 500,
+                    "files": [{"file_id": 777}],
+                }
+            }
+        ]
+        with (
+            patch(
+                "lan_streamer.services.scan_agent_client.scan_agent_client.search_subtitles",
+                return_value=mock_results,
+            ) as mock_agent_search,
+            patch(
+                "lan_streamer.ui_views.dialogs.subtitle_search.opensubtitles_client.search_subtitles"
+            ) as mock_local_search,
+        ):
+            dialog._on_search_clicked()
+
+        mock_agent_search.assert_called_once()
+        mock_local_search.assert_not_called()
+        assert dialog.results_table.rowCount() == 1
+
+        dialog.results_table.selectRow(0)
+        with (
+            patch(
+                "lan_streamer.services.scan_agent_client.scan_agent_client.download_subtitle",
+                return_value={"path": "/media/tv/Remote Show/S01E02.en.srt"},
+            ) as mock_agent_download,
+            patch(
+                "lan_streamer.ui_views.dialogs.subtitle_search.QMessageBox.information"
+            ) as mock_info,
+        ):
+            dialog._on_download_clicked()
+
+        mock_agent_download.assert_called_once_with(
+            agent_url="http://127.0.0.1:8800",
+            file_identifier=777,
+            media_type="episode",
+            media_id=42,
+            language="en",
+        )
+        mock_info.assert_called_once()

@@ -2239,3 +2239,93 @@ def test_mal_apply_adds_missing_metadata_key(qtbot: Any) -> None:
 
     assert "metadata" in season
     assert season["metadata"]["myanimelist_id"] == 123
+
+
+def test_season_detail_tmdb_proxy_and_sync_includes_name_and_episode_number(
+    qtbot,
+) -> None:
+    from PySide6.QtWidgets import QComboBox, QTableWidgetItem
+
+    controller = MagicMock()
+    controller.current_library_name = "RemoteTV"
+    controller._is_pure_remote_library.return_value = True
+    series_name = "Remote Show"
+    season_name = "Season 1"
+    controller.cached_library_data = {
+        series_name: {
+            "metadata": {"tmdb_identifier": "1234"},
+            "seasons": {
+                season_name: {
+                    "episodes": [
+                        {
+                            "path": "/mnt/tv/Remote Show/S01E01.mkv",
+                            "episode_number": 1,
+                            "tmdb_number": 1,
+                        }
+                    ]
+                }
+            },
+        }
+    }
+    view = SeasonDetailView(controller)
+    qtbot.addWidget(view)
+    view._current_series_data = controller.cached_library_data[series_name]
+    view._current_series_name = series_name
+    view._current_season_name = season_name
+
+    with (
+        patch.object(
+            view, "_get_remote_agent_url", return_value="http://127.0.0.1:8800"
+        ),
+        patch(
+            "lan_streamer.services.scan_agent_client.scan_agent_client.search_tmdb_metadata",
+            return_value=[{"id": 1234, "name": "Remote Show"}],
+        ) as mock_search,
+        patch(
+            "lan_streamer.services.scan_agent_client.scan_agent_client.get_tmdb_season_episodes",
+            return_value=[{"id": 55, "name": "Pilot", "episode_number": 1}],
+        ) as mock_episodes,
+    ):
+        assert view._search_tmdb_series("Remote Show") == [
+            {"id": 1234, "name": "Remote Show"}
+        ]
+        assert view._get_tmdb_episodes(1234, 1) == [
+            {"id": 55, "name": "Pilot", "episode_number": 1}
+        ]
+    mock_search.assert_called_once_with(
+        "http://127.0.0.1:8800", "Remote Show", media_type="series"
+    )
+    mock_episodes.assert_called_once_with("http://127.0.0.1:8800", 1234, 1)
+
+    view._tmdb_mapper_episodes = [{"id": 55, "name": "Pilot", "episode_number": 1}]
+    item0 = QTableWidgetItem("Pilot")
+    item0.setData(Qt.ItemDataRole.UserRole, 1234)
+    item0.setData(Qt.ItemDataRole.UserRole + 1, 55)
+    item0.setData(Qt.ItemDataRole.UserRole + 2, "Pilot")
+    item0.setData(Qt.ItemDataRole.UserRole + 3, 1)
+    item0.setData(Qt.ItemDataRole.UserRole + 4, "2024-01-01")
+    view._tmdb_mapper_table.setRowCount(1)
+    view._tmdb_mapper_table.setItem(0, 1, item0)
+    combo0 = QComboBox()
+    combo0.addItem("S01E01.mkv", userData="/mnt/tv/Remote Show/S01E01.mkv")
+    combo0.setCurrentIndex(0)
+    view._tmdb_mapper_table.setCellWidget(0, 3, combo0)
+
+    with (
+        patch("lan_streamer.ui_views.season_detail.db.save_library") as mock_db_save,
+        patch(
+            "PySide6.QtWidgets.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.Yes,
+        ),
+        patch("PySide6.QtWidgets.QMessageBox.information"),
+    ):
+        view._on_apply_metadata_mappings()
+
+    mock_db_save.assert_not_called()
+    controller.sync_episode_metadata_mappings_to_agents.assert_called_once()
+    synced_mappings = controller.sync_episode_metadata_mappings_to_agents.call_args[0][
+        1
+    ]
+    assert synced_mappings[0]["name"] == "Pilot"
+    assert synced_mappings[0]["episode_number"] == 1
+    assert synced_mappings[0]["tmdb_episode_identifier"] == "55"
