@@ -42,8 +42,7 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
           bump_and_publish_release() {
-            local extra_flags="${1:-}"
-            uv run cz bump --yes --changelog ${extra_flags} --bump-message "chore(release): v\$new_version"
+            uv run cz bump --yes --changelog "$@" --bump-message "chore(release): v\$new_version"
             RELEASE_VERSION="$(uv run cz version --project)"
             # Update lock file with the new version and commit it
             uv lock
@@ -67,7 +66,7 @@ jobs:
               FIX_COMMIT_REGEX='^fix(\([^)]+\))?(!)?:'
               if [[ "$PR_HEAD_REF" == dependabot/* ]] && { [[ "$PR_TITLE" =~ $FIX_COMMIT_REGEX ]] || git log "v${CURRENT_VERSION}..HEAD" --pretty=%s | grep -qE "$FIX_COMMIT_REGEX"; }; then
                 echo "Merged Dependabot PR (${PR_HEAD_REF}) includes a fix commit. Bumping patch version..."
-                bump_and_publish_release "--increment PATCH"
+                bump_and_publish_release --increment PATCH
               else
                 echo "Tag v${CURRENT_VERSION} already exists. Skipping tag creation."
               fi
