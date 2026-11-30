@@ -132,9 +132,17 @@ def test_html_document_structure_and_metadata() -> None:
 
 
 def test_html_navigation_tabs_and_panes() -> None:
-    """Verify all 6 navigation tabs and their corresponding tab panes exist."""
+    """Verify all 7 navigation tabs and their corresponding tab panes exist."""
     collector = _parse_html_elements()
-    expected_tabs = ["dashboard", "libraries", "scan", "logs", "browse", "config"]
+    expected_tabs = [
+        "dashboard",
+        "libraries",
+        "scan",
+        "logs",
+        "browse",
+        "config",
+        "database",
+    ]
 
     assert collector.navigation_tabs == expected_tabs
     for tab_name in expected_tabs:
@@ -293,7 +301,7 @@ def test_html_configuration_tab_ui_elements() -> None:
 
 
 def test_html_all_modals_and_close_targets() -> None:
-    """Verify all 6 modals exist with dialog structure and close targets."""
+    """Verify all 7 modals exist with dialog structure and close targets."""
     collector = _parse_html_elements()
     expected_modals = [
         "libraryModal",
@@ -302,6 +310,7 @@ def test_html_all_modals_and_close_targets() -> None:
         "renameModal",
         "folderBrowserModal",
         "manualMapperModal",
+        "dbEditModal",
     ]
     for modal_identifier in expected_modals:
         assert modal_identifier in collector.elements_by_identifier, (
