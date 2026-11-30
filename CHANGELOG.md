@@ -1,3 +1,18 @@
+## v0.67.0 (2026-11-30)
+
+### Feat
+
+- **desktop**: proxy TMDB, MAL, and OpenSubtitles search/mapping/download via scan agent
+- **agent**: add MyAnimeList season matching endpoint and web UI
+- **agent-ui**: open series and movie details as full page instead of modal
+
+### Fix
+
+- **ci**: pass cz bump flags via quoted array expansion for shellcheck
+- **ci**: store fix commit regex in variable for shellcheck
+- **agent**: cast SQLAlchemy execute results to CursorResult for mypy
+- **myanimelist**: add client secret clearing UI, 401 diagnostics, and auth logging
+
 ## v0.67.0rc0 (2026-11-30)
 
 ### Feat
