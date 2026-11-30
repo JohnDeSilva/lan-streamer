@@ -1,3 +1,9 @@
+## v0.65.1rc0 (2026-11-30)
+
+### Fix
+
+- **scanner**: use file mtime for date_added and add watch/date_added logging
+
 ## v0.65.0 (2026-11-29)
 
 ### Feat
