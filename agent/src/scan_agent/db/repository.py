@@ -16,10 +16,13 @@ import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session, joinedload, selectinload
+
+if TYPE_CHECKING:
+    from sqlalchemy.engine import CursorResult
 
 from scan_agent.db.models import (
     Episode,
@@ -2906,18 +2909,24 @@ def _delete_polymorphic_children(
     deleted_media_files = 0
     deleted_subtitles = 0
     if episode_identifiers:
-        media_file_result = connection.execute(
-            delete(MediaFile).where(
-                MediaFile.media_type == "episode",
-                MediaFile.media_id.in_(episode_identifiers),
-            )
+        media_file_result = cast(
+            "CursorResult[Any]",
+            connection.execute(
+                delete(MediaFile).where(
+                    MediaFile.media_type == "episode",
+                    MediaFile.media_id.in_(episode_identifiers),
+                )
+            ),
         )
         deleted_media_files += int(media_file_result.rowcount or 0)
-        subtitle_result = connection.execute(
-            delete(Subtitle).where(
-                Subtitle.media_type == "episode",
-                Subtitle.media_id.in_(episode_identifiers),
-            )
+        subtitle_result = cast(
+            "CursorResult[Any]",
+            connection.execute(
+                delete(Subtitle).where(
+                    Subtitle.media_type == "episode",
+                    Subtitle.media_id.in_(episode_identifiers),
+                )
+            ),
         )
         deleted_subtitles += int(subtitle_result.rowcount or 0)
         connection.execute(
@@ -2927,18 +2936,24 @@ def _delete_polymorphic_children(
             )
         )
     if movie_identifiers:
-        media_file_result = connection.execute(
-            delete(MediaFile).where(
-                MediaFile.media_type == "movie",
-                MediaFile.media_id.in_(movie_identifiers),
-            )
+        media_file_result = cast(
+            "CursorResult[Any]",
+            connection.execute(
+                delete(MediaFile).where(
+                    MediaFile.media_type == "movie",
+                    MediaFile.media_id.in_(movie_identifiers),
+                )
+            ),
         )
         deleted_media_files += int(media_file_result.rowcount or 0)
-        subtitle_result = connection.execute(
-            delete(Subtitle).where(
-                Subtitle.media_type == "movie",
-                Subtitle.media_id.in_(movie_identifiers),
-            )
+        subtitle_result = cast(
+            "CursorResult[Any]",
+            connection.execute(
+                delete(Subtitle).where(
+                    Subtitle.media_type == "movie",
+                    Subtitle.media_id.in_(movie_identifiers),
+                )
+            ),
         )
         deleted_subtitles += int(subtitle_result.rowcount or 0)
         connection.execute(
@@ -3090,17 +3105,23 @@ def cleanup_orphaned_records(
     valid_episode_ids = select(Episode.id)
     valid_movie_ids = select(Movie.id)
     for model_class, counter_key in ((MediaFile, "media"), (Subtitle, "sub")):
-        orphan_episode_result = connection.execute(
-            delete(model_class).where(
-                model_class.media_type == "episode",
-                ~model_class.media_id.in_(valid_episode_ids),
-            )
+        orphan_episode_result = cast(
+            "CursorResult[Any]",
+            connection.execute(
+                delete(model_class).where(
+                    model_class.media_type == "episode",
+                    ~model_class.media_id.in_(valid_episode_ids),
+                )
+            ),
         )
-        orphan_movie_result = connection.execute(
-            delete(model_class).where(
-                model_class.media_type == "movie",
-                ~model_class.media_id.in_(valid_movie_ids),
-            )
+        orphan_movie_result = cast(
+            "CursorResult[Any]",
+            connection.execute(
+                delete(model_class).where(
+                    model_class.media_type == "movie",
+                    ~model_class.media_id.in_(valid_movie_ids),
+                )
+            ),
         )
         total_orphans = int(orphan_episode_result.rowcount or 0) + int(
             orphan_movie_result.rowcount or 0
