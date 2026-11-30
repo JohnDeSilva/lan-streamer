@@ -1,4 +1,4 @@
-.PHONY: run run-desktop run-agent lint check-lint reformat test test-desktop test-local test-agent test-agent-front test-agent-back load-test build validate-executable clean revision migrate release build-test-image build-agent-test-image agent-test agent-lint agent-run agent-down
+.PHONY: run run-desktop run-agent lint check-lint reformat test test-desktop test-local test-agent test-agent-front test-agent-back test-e2e load-test build validate-executable clean revision migrate release build-test-image build-agent-test-image agent-test agent-lint agent-run agent-down
 
 UNAME_S := $(shell uname -s)
 
@@ -99,7 +99,11 @@ else
 test-desktop: test-local
 endif
 
-test: test-desktop test-agent-front test-agent-back
+test: test-desktop test-agent-front test-agent-back test-e2e
+
+test-e2e:
+	LAN_STREAMER_DB=./test_e2e.db PYTHONPATH=src QT_QPA_PLATFORM=offscreen $(PYTEST) --no-cov tests/integration/test_desktop_agent_e2e.py
+	rm -f ./test_e2e.db ./test_e2e.db-wal ./test_e2e.db-shm
 
 ifeq ($(UNAME_S),Linux)
 test-agent: build-agent-test-image
