@@ -17,6 +17,7 @@ from scan_agent.api.routes_core import (
     libraries_router,
     sources_router,
 )
+from scan_agent.api.routes_database import database_router
 from scan_agent.api.routes_filesystem import filesystem_router
 from scan_agent.api.routes_images import images_router
 from scan_agent.api.routes_mal import mal_router
@@ -171,6 +172,7 @@ def create_app(
     application.include_router(watch_router, prefix=_API_PREFIX)
     application.include_router(filesystem_router, prefix=_API_PREFIX)
     application.include_router(images_router, prefix=_API_PREFIX)
+    application.include_router(database_router, prefix=_API_PREFIX)
 
     from pathlib import Path
 

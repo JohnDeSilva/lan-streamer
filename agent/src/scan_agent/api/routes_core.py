@@ -17,6 +17,12 @@ from scan_agent.db.repository import (
     get_library,
     load_library_dict,
 )
+from scan_agent.db.repository import (
+    delete_library as delete_library_records,
+)
+from scan_agent.db.repository import (
+    rename_library as rename_library_records,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -223,11 +229,13 @@ def _update_source(
     request: Request,
     identifier: str,
     patch: LibraryPatch,
+    session: Session,
 ) -> dict[str, Any]:
     config = request.app.state.agent_config
     if identifier not in config.sources:
         raise HTTPException(status_code=404, detail="Unknown source identifier")
     merged = dict(config.sources[identifier])
+    old_name = str(merged.get("name", ""))
     updates = patch.model_dump(exclude_unset=True)
     if "root_paths" in updates and updates["root_paths"] is not None:
         cleaned = [
@@ -247,6 +255,9 @@ def _update_source(
         updates["root_paths"] = [updates["root_path"]]
     merged.update(updates)
     _normalize_source_roots(merged)
+    new_name = str(merged.get("name", ""))
+    if old_name and new_name and old_name != new_name:
+        rename_library_records(session, old_name, new_name)
     config.sources[identifier] = merged
     config.save()
     logger.info("API updated media source '%s'", identifier)
@@ -260,9 +271,10 @@ def update_source(
     request: Request,
     source_identifier: str,
     patch: LibraryPatch,
+    session: Session = Depends(get_database_session),
 ) -> dict[str, Any]:
     """Partially update a media source definition."""
-    return _update_source(request, source_identifier, patch)
+    return _update_source(request, source_identifier, patch, session)
 
 
 @libraries_router.patch("/libraries/{library_identifier}")
@@ -270,37 +282,49 @@ def update_library(
     request: Request,
     library_identifier: str,
     patch: LibraryPatch,
+    session: Session = Depends(get_database_session),
 ) -> dict[str, Any]:
     """Partially update a library definition (legacy alias)."""
-    return _update_source(request, library_identifier, patch)
+    return _update_source(request, library_identifier, patch, session)
 
 
 def _delete_source(
     request: Request,
     identifier: str,
+    session: Session,
 ) -> None:
     config = request.app.state.agent_config
     if identifier not in config.sources:
         raise HTTPException(status_code=404, detail="Unknown source identifier")
     deleted = config.sources.pop(identifier)
     config.save()
+    deleted_name = str(deleted.get("name") or identifier)
+    delete_library_records(session, deleted_name)
     logger.info("API removed media source '%s' (%s)", deleted.get("name"), identifier)
 
 
 @sources_router.delete(
     "/sources/{source_identifier}", status_code=status.HTTP_204_NO_CONTENT
 )
-def delete_source(request: Request, source_identifier: str) -> None:
-    """Remove a media source definition from the agent config."""
-    _delete_source(request, source_identifier)
+def delete_source(
+    request: Request,
+    source_identifier: str,
+    session: Session = Depends(get_database_session),
+) -> None:
+    """Remove a media source definition from the agent config and database."""
+    _delete_source(request, source_identifier, session)
 
 
 @libraries_router.delete(
     "/libraries/{library_identifier}", status_code=status.HTTP_204_NO_CONTENT
 )
-def delete_library(request: Request, library_identifier: str) -> None:
-    """Remove a library definition from the agent config (legacy alias)."""
-    _delete_source(request, library_identifier)
+def delete_library(
+    request: Request,
+    library_identifier: str,
+    session: Session = Depends(get_database_session),
+) -> None:
+    """Remove a library definition from the agent config and database (legacy alias)."""
+    _delete_source(request, library_identifier, session)
 
 
 def _export_source_items(
