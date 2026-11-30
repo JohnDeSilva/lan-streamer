@@ -63,6 +63,7 @@ def enqueue_watch_sync_events(
 
     with open_session() as session:
         session_typed: Session = session
+        pending_by_key: dict[tuple[str, str], WatchSyncOutbox] = {}
         for event_payload in events:
             agent_url = str(event_payload.get("agent_url") or "").strip()
             remote_path = str(event_payload.get("remote_path") or "").strip()
@@ -82,12 +83,17 @@ def enqueue_watch_sync_events(
             )
             created_at = float(event_payload.get("created_at") or now)
 
-            existing_row = session_typed.scalars(
-                select(WatchSyncOutbox).where(
-                    WatchSyncOutbox.agent_url == agent_url,
-                    WatchSyncOutbox.remote_path == remote_path,
-                )
-            ).first()
+            target_key = (agent_url, remote_path)
+            existing_row = pending_by_key.get(target_key)
+            if existing_row is None:
+                existing_row = session_typed.scalars(
+                    select(WatchSyncOutbox).where(
+                        WatchSyncOutbox.agent_url == agent_url,
+                        WatchSyncOutbox.remote_path == remote_path,
+                    )
+                ).first()
+                if existing_row is not None:
+                    pending_by_key[target_key] = existing_row
 
             if existing_row is not None:
                 if created_at < existing_row.created_at:
@@ -127,6 +133,7 @@ def enqueue_watch_sync_events(
                     last_error=None,
                 )
                 session_typed.add(new_row)
+                pending_by_key[target_key] = new_row
             enqueued_count += 1
 
         session_typed.commit()

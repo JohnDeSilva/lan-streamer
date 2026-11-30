@@ -269,3 +269,48 @@ def test_mark_watch_sync_events_failed_records_error_and_attempts(
     assert snapshot[0]["attempts"] == 1
     assert snapshot[0]["last_error"] == "connection timed out"
     assert snapshot[0]["next_retry_at"] >= 62.0
+
+
+def test_enqueue_watch_sync_events_coalesces_duplicates_within_same_batch(
+    tmp_path: Path,
+) -> None:
+    session_factory = _build_session_factory(tmp_path / "outbox_dup_batch.db")
+    enqueue_watch_sync_events(
+        [
+            {
+                "agent_url": "http://example.invalid:8080",
+                "media_type": "episode",
+                "remote_path": "/media/tv/South Park/Season 29/S29E04.mkv",
+                "local_path": "/media/tv/South Park/Season 29/S29E04.mkv",
+                "event": "complete",
+                "watched": True,
+                "created_at": 100.0,
+            },
+            {
+                "agent_url": "http://example.invalid:8080",
+                "media_type": "episode",
+                "remote_path": "/media/tv/South Park/Season 29/S29E04.mkv",
+                "local_path": "/media/tv/South Park/Season 29/S29E04.mkv",
+                "event": "complete",
+                "watched": True,
+                "created_at": 100.0,
+            },
+            {
+                "agent_url": "http://example.invalid:8080",
+                "media_type": "episode",
+                "remote_path": "/media/tv/South Park/Season 29/S29E04.mkv",
+                "local_path": "/media/tv/South Park/Season 29/S29E04.mkv",
+                "event": "unwatched",
+                "watched": False,
+                "created_at": 105.0,
+            },
+        ],
+        session_factory=session_factory,
+    )
+    due = get_due_watch_sync_events(
+        "http://example.invalid:8080", now=200.0, session_factory=session_factory
+    )
+    assert len(due) == 1
+    assert due[0]["event"] == "unwatched"
+    assert due[0]["watched"] is False
+    assert due[0]["created_at"] == 105.0
