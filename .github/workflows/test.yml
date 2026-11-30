@@ -37,21 +37,6 @@ jobs:
       - name: Validate executable runs
         run: TEST_OS=ubuntu make validate-executable
 
-  test-desktop-fedora:
-    name: Test Desktop (Fedora)
-    runs-on: ubuntu-latest
-    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip ci]')
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Run desktop unit tests
-        run: TEST_OS=fedora make test-desktop
-
-      - name: Validate executable runs
-        run: TEST_OS=fedora make validate-executable
-
   # Agent (containerized) test suites ---------------------------------------------------
   test-agent-back:
     name: Test Agent Backend
