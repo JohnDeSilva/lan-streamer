@@ -42,6 +42,13 @@ markers = [
 timeout = 30
 timeout_method = "thread"
 
+[tool.coverage.paths]
+source = [
+    "src/lan_streamer",
+    "/app/src/lan_streamer",
+    "*/src/lan_streamer",
+]
+
 [tool.commitizen]
 name = "cz_conventional_commits"
 version = "0.65.1rc0"
