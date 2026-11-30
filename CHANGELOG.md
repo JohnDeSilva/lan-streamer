@@ -1,3 +1,14 @@
+## v0.66.0 (2026-11-30)
+
+### Feat
+
+- **agent**: sync library delete/rename with DB and add Database Explorer tab
+
+### Fix
+
+- **agent-ui**: wire Database tab in single DOMContentLoaded and update UI tests
+- **outbox**: coalesce duplicate watch-sync targets within the same batch
+
 ## v0.66.0rc0 (2026-11-30)
 
 ### Feat
