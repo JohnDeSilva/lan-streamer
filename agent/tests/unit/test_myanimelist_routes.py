@@ -229,6 +229,63 @@ def test_mal_match_season_updates_season_and_episodes(tmp_path: Path) -> None:
     assert missing_resp.status_code == 404
 
 
+def test_mal_episode_match_persists_override_and_handles_missing(
+    tmp_path: Path,
+) -> None:
+    from sqlalchemy.orm import Session
+
+    client, _, engine = _build_test_client(tmp_path)
+
+    with Session(engine) as session:
+        lib = Library(name="Anime", media_type="anime", root_path="/media/anime")
+        session.add(lib)
+        session.flush()
+        series = Series(library_id=lib.id, name="Test Anime", folder_name="Test Anime")
+        session.add(series)
+        session.flush()
+        season = Season(
+            series_id=series.id,
+            season_number=0,
+            name="Specials",
+            myanimelist_id=100,
+        )
+        session.add(season)
+        session.flush()
+        episode = Episode(
+            season_id=season.id,
+            episode_number=1,
+            name="OVA 1",
+            path="/media/anime/Test Anime/S00E01.mkv",
+        )
+        session.add(episode)
+        session.commit()
+        episode_id = episode.id
+
+    resp = client.post(
+        f"/api/v1/services/myanimelist/episodes/{episode_id}/match",
+        json={"anime_id": 54321, "mal_episode_number": 2},
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "status": "matched",
+        "episode_id": episode_id,
+        "myanimelist_anime_id": 54321,
+        "myanimelist_episode_number": 2,
+    }
+
+    with Session(engine) as session:
+        refreshed_episode = session.get(Episode, episode_id)
+        assert refreshed_episode is not None
+        assert refreshed_episode.myanimelist_anime_id == 54321
+        assert refreshed_episode.myanimelist_episode_number == 2
+
+    missing_resp = client.post(
+        "/api/v1/services/myanimelist/episodes/999999/match",
+        json={"anime_id": 54321, "mal_episode_number": 1},
+    )
+    assert missing_resp.status_code == 404
+
+
 def test_watch_event_by_path_and_sync_trigger_mal_push(tmp_path: Path) -> None:
     from sqlalchemy.orm import Session
 
