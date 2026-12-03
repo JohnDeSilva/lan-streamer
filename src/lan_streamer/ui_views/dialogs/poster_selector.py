@@ -12,7 +12,10 @@ import logging
 import shutil
 import webbrowser
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
 from PySide6.QtGui import QPixmap
@@ -151,11 +154,13 @@ class PosterSelectorDialog(QDialog):
         media_kind: str = "series",
         series_name: str | None = None,
         parent: QWidget | None = None,
+        on_poster_selected: Callable[[str], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self._media_name = media_name
-        self._media_kind = media_kind  # "series", "season", or "movie"
+        self._media_kind = media_kind  # "series", "season", "movie", or "collection"
         self._series_name = series_name  # only used when media_kind == "season"
+        self._on_poster_selected = on_poster_selected
 
         self._series_db_id: str | None = None
         self._movie_db_id: str | None = None
@@ -182,6 +187,9 @@ class PosterSelectorDialog(QDialog):
 
     def _resolve_media_ids(self) -> None:
         """Resolve database primary-key IDs and TMDB numeric ID from the DB."""
+        if self._media_kind == "collection":
+            return
+
         with get_session() as session:
             if self._media_kind == "movie":
                 movie_record = session.scalars(
@@ -269,6 +277,8 @@ class PosterSelectorDialog(QDialog):
         self._tab_widget.addTab(self._build_tmdb_tab(), "🎬 TMDB Images")
         self._tab_widget.addTab(self._build_posterdb_tab(), "🌐 ThePosterDB")
         self._tab_widget.addTab(self._build_local_upload_tab(), "📁 Local File")
+        if self._media_kind == "collection" and self._tmdb_numeric_id is None:
+            self._tab_widget.setCurrentIndex(2)
 
         # Close button row
         button_row = QHBoxLayout()
@@ -743,6 +753,17 @@ class PosterSelectorDialog(QDialog):
             self._media_kind,
             self._media_name,
         )
+
+        if self._on_poster_selected is not None:
+            self._on_poster_selected(local_image_path)
+            QMessageBox.information(
+                self,
+                "Poster Updated",
+                f"The poster for '{self._media_name}' has been updated successfully.",
+            )
+            self.poster_updated.emit(local_image_path)
+            self.accept()
+            return
 
         with get_session() as session:
             if self._media_kind == "series" and self._series_db_id is not None:

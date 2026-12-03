@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import logging
+import re
+from pathlib import Path as FilePath
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Path, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from scan_agent.api.deps import get_database_session, get_progress_broker
@@ -13,6 +17,7 @@ from scan_agent.db.repository import (
     create_custom_collection,
     delete_custom_collection,
     list_custom_collections,
+    set_custom_collection_poster,
     set_movie_custom_collections,
 )
 
@@ -44,6 +49,18 @@ class SetMovieCollectionsRequest(BaseModel):
     movie_id: int | None = None
     movie_path: str | None = None
     movie_name: str | None = None
+
+
+class SetCollectionPosterRequest(BaseModel):
+    """Payload for updating a custom collection's poster image."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    collection_id: int | None = None
+    collection_name: str | None = None
+    filename: str = "poster.jpg"
+    image_base64: str | None = None
+    poster_path: str | None = None
 
 
 @collections_router.get("/collections")
@@ -112,3 +129,52 @@ def update_movie_collections(
         {"library_id": result.get("library_id"), "media_type": "movie"},
     )
     return result
+
+
+@collections_router.put("/collections/poster")
+def update_collection_poster(
+    payload: SetCollectionPosterRequest,
+    request: Request,
+    session: Session = Depends(get_database_session),
+    progress_broker: ProgressBroker = Depends(get_progress_broker),
+) -> dict[str, Any]:
+    """Set or upload a poster image for a custom collection."""
+    resolved_poster_path = (payload.poster_path or "").strip()
+    if payload.image_base64:
+        try:
+            image_bytes = base64.b64decode(payload.image_base64, validate=True)
+        except (ValueError, binascii.Error) as error:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid base64 image payload: {error}",
+            ) from error
+        agent_config = request.app.state.agent_config
+        images_dir = FilePath(agent_config.cache_directory) / "images"
+        images_dir.mkdir(parents=True, exist_ok=True)
+        raw_stem = payload.collection_name or str(payload.collection_id or "collection")
+        safe_stem = (
+            re.sub(r"[^A-Za-z0-9._-]+", "_", raw_stem).strip("_") or "collection"
+        )
+        suffix = FilePath(payload.filename or "poster.jpg").suffix.lower() or ".jpg"
+        if suffix not in {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tiff"}:
+            suffix = ".jpg"
+        target_file = images_dir / f"collection_{safe_stem}{suffix}"
+        target_file.write_bytes(image_bytes)
+        resolved_poster_path = str(target_file)
+
+    updated = set_custom_collection_poster(
+        session,
+        poster_path=resolved_poster_path,
+        collection_id=payload.collection_id,
+        collection_name=payload.collection_name,
+    )
+    if updated is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Custom collection not found.",
+        )
+    progress_broker.publish(
+        "metadata.updated",
+        {"collection_id": updated.get("id"), "media_type": "movie"},
+    )
+    return updated

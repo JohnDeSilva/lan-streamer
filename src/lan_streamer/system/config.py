@@ -239,6 +239,7 @@ class Config:
         "scan_concurrency": 4,
         "default_video_aspect_mode": "fit",
         "tabs": [],
+        "collection_posters": {},
     }
 
     def __init__(self) -> None:
@@ -257,6 +258,7 @@ class Config:
         # before load_from_db() is called after DB initialisation) ---
         self.database_write_timeout: float = 60.0
         self.libraries: dict[str, dict[str, Any]] = {}
+        self.collection_posters: dict[str, str] = {}
         for key, value in copy.deepcopy(self._DB_DEFAULTS).items():
             setattr(self, key, value)
 

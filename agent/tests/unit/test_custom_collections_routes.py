@@ -87,6 +87,53 @@ def test_agent_custom_collections_crud_and_library_serialization(
     assert missing_delete.status_code == 404
 
 
+def test_agent_custom_collection_poster_upload_and_serialization(
+    tmp_path: Path,
+) -> None:
+    import base64
+
+    client, engine = _build_client(tmp_path)
+
+    with Session(engine) as session:
+        lib = Library(name="Movies", media_type="movie", root_path="/media/movies")
+        session.add(lib)
+        session.flush()
+        movie = Movie(
+            library_id=lib.id,
+            folder_name="Blade Runner (1982)",
+            name="Blade Runner",
+            path="/media/movies/Blade Runner (1982)/Blade Runner.mkv",
+        )
+        session.add(movie)
+        session.commit()
+        movie_id = movie.id
+
+    client.put(
+        "/api/v1/collections/movie",
+        json={"movie_id": movie_id, "collection_names": ["Cyberpunk"]},
+    )
+
+    sample_bytes = b"fake-png-image-bytes"
+    poster_resp = client.put(
+        "/api/v1/collections/poster",
+        json={
+            "collection_name": "Cyberpunk",
+            "filename": "cyberpunk.png",
+            "image_base64": base64.b64encode(sample_bytes).decode("ascii"),
+        },
+    )
+    assert poster_resp.status_code == 200
+    saved_poster_path = poster_resp.json()["poster_path"]
+    assert saved_poster_path.endswith("collection_Cyberpunk.png")
+
+    with Session(engine) as session:
+        loaded = load_library_dict(session, "Movies")
+        assert (
+            loaded["Blade Runner (1982)"]["custom_collections"][0]["poster_path"]
+            == saved_poster_path
+        )
+
+
 def test_agent_movie_extended_tmdb_fields_persistence_and_load(tmp_path):
     """Agent repository persists and loads extended TMDB movie fields."""
     from scan_agent.db.models import Base, Movie

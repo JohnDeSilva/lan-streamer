@@ -127,6 +127,14 @@ class LibraryGridView(QWidget):
         self.collections_back_button.setVisible(False)
         actions_toolbar_layout.addWidget(self.collections_back_button)
 
+        self.collection_poster_button: QPushButton = QPushButton("Change Poster...")
+        self.collection_poster_button.setObjectName("collectionPosterButton")
+        self.collection_poster_button.clicked.connect(
+            self._on_change_active_collection_poster_clicked
+        )
+        self.collection_poster_button.setVisible(False)
+        actions_toolbar_layout.addWidget(self.collection_poster_button)
+
         self._active_collection_name: str | None = None
         self._active_collection_kind: str | None = None
 
@@ -402,7 +410,7 @@ class LibraryGridView(QWidget):
         if library_name == "Combined View":
             self._active_collection_name = None
             self._active_collection_kind = None
-            self.collections_back_button.setVisible(False)
+            self._set_collection_toolbar_visible(False)
             self.controller.current_library_name = "Combined View"
             self.controller.current_tab_name = "Combined View"
             self.controller.check_combined_view_freshness()
@@ -429,7 +437,7 @@ class LibraryGridView(QWidget):
             if library_name:
                 self._active_collection_name = None
                 self._active_collection_kind = None
-                self.collections_back_button.setVisible(False)
+                self._set_collection_toolbar_visible(False)
                 self.controller.select_library(library_name)
 
     @Slot()
@@ -529,7 +537,7 @@ class LibraryGridView(QWidget):
         config.libraries[target_library]["group_collections_inline"] = checked
         self._active_collection_name = None
         self._active_collection_kind = None
-        self.collections_back_button.setVisible(False)
+        self._set_collection_toolbar_visible(False)
         self.populate_grid()
 
         async def _persist_in_background() -> None:
@@ -581,7 +589,7 @@ class LibraryGridView(QWidget):
         config.libraries[target_library]["group_collections_inline"] = checked
         self._active_collection_name = None
         self._active_collection_kind = None
-        self.collections_back_button.setVisible(False)
+        self._set_collection_toolbar_visible(False)
         self.populate_grid()
 
         async def _persist_in_background() -> None:
@@ -601,11 +609,49 @@ class LibraryGridView(QWidget):
         except RuntimeError:
             pass
 
+    def _set_collection_toolbar_visible(self, visible: bool) -> None:
+        """Show or hide the drilled-in collection toolbar buttons."""
+        self.collections_back_button.setVisible(visible)
+        self.collection_poster_button.setVisible(visible)
+
     def _on_collections_back_clicked(self) -> None:
         self._active_collection_name = None
         self._active_collection_kind = None
-        self.collections_back_button.setVisible(False)
+        self._set_collection_toolbar_visible(False)
         self.populate_grid()
+
+    def _on_change_active_collection_poster_clicked(self) -> None:
+        if not self._active_collection_name:
+            return
+        self._open_collection_poster_dialog(
+            self._active_collection_name,
+            self._active_collection_kind or "tmdb",
+        )
+
+    def _open_collection_poster_dialog(
+        self, collection_name: str, collection_kind: str
+    ) -> None:
+        """Open PosterSelectorDialog for a TMDB or custom movie collection."""
+        from lan_streamer.ui_views.dialogs.poster_selector import PosterSelectorDialog
+
+        dialog = PosterSelectorDialog(
+            media_name=collection_name,
+            media_kind="collection",
+            parent=self,
+            on_poster_selected=lambda poster_path: self._on_collection_poster_selected(
+                collection_name, collection_kind, poster_path
+            ),
+        )
+        dialog.exec()
+
+    def _on_collection_poster_selected(
+        self, collection_name: str, collection_kind: str, poster_path: str
+    ) -> None:
+        """Invalidate icon cache and persist the selected collection poster."""
+        self.cached_icons.pop(poster_path, None)
+        self.controller.set_collection_poster_async(
+            collection_name, collection_kind, poster_path
+        )
 
     def _build_collection_entries(self) -> list[dict[str, Any]]:
         """Aggregate TMDB and custom collections into grid card entries."""
@@ -622,12 +668,18 @@ class LibraryGridView(QWidget):
             tmdb_collection = str(movie_data.get("collection_name") or "").strip()
             if tmdb_collection:
                 key = ("tmdb", tmdb_collection.lower())
+                tmdb_override_poster = str(
+                    (getattr(config, "collection_posters", {}) or {}).get(
+                        tmdb_collection.lower(), ""
+                    )
+                    or ""
+                ).strip()
                 entry = grouped.setdefault(
                     key,
                     {
                         "name": tmdb_collection,
                         "collection_kind": "tmdb",
-                        "poster_path": poster_path,
+                        "poster_path": tmdb_override_poster or poster_path,
                         "date_added": date_added,
                         "effective_air_date": year_text,
                         "watched_count": 0,
@@ -644,7 +696,9 @@ class LibraryGridView(QWidget):
                     entry["watched_count"] += 1
                 else:
                     entry["is_fully_watched"] = False
-                if not entry["poster_path"] and poster_path:
+                if tmdb_override_poster:
+                    entry["poster_path"] = tmdb_override_poster
+                elif not entry["poster_path"] and poster_path:
                     entry["poster_path"] = poster_path
                 entry["date_added"] = max(entry["date_added"], date_added)
                 entry["effective_air_date"] = max(
@@ -658,12 +712,13 @@ class LibraryGridView(QWidget):
                 if not custom_name:
                     continue
                 key = ("custom", custom_name.lower())
+                custom_poster = str(custom_entry.get("poster_path") or "").strip()
                 entry = grouped.setdefault(
                     key,
                     {
                         "name": custom_name,
                         "collection_kind": "custom",
-                        "poster_path": poster_path,
+                        "poster_path": custom_poster or poster_path,
                         "date_added": date_added,
                         "effective_air_date": year_text,
                         "watched_count": 0,
@@ -680,7 +735,9 @@ class LibraryGridView(QWidget):
                     entry["watched_count"] += 1
                 else:
                     entry["is_fully_watched"] = False
-                if not entry["poster_path"] and poster_path:
+                if custom_poster:
+                    entry["poster_path"] = custom_poster
+                elif not entry["poster_path"] and poster_path:
                     entry["poster_path"] = poster_path
                 entry["date_added"] = max(entry["date_added"], date_added)
                 entry["effective_air_date"] = max(
@@ -730,7 +787,7 @@ class LibraryGridView(QWidget):
         is_drilled_into_collection = (
             inline_collections_enabled and self._active_collection_name is not None
         )
-        self.collections_back_button.setVisible(is_drilled_into_collection)
+        self._set_collection_toolbar_visible(is_drilled_into_collection)
 
         series_entries: list[dict[str, Any]] = []
         if inline_collections_enabled and self._active_collection_name is None:
@@ -980,7 +1037,7 @@ class LibraryGridView(QWidget):
         if isinstance(item_metadata, tuple) and item_metadata[0] == "collection":
             self._active_collection_name = title
             self._active_collection_kind = str(item_metadata[1] or "tmdb")
-            self.collections_back_button.setVisible(True)
+            self._set_collection_toolbar_visible(True)
             self.populate_grid()
             return
         if title:
@@ -1010,14 +1067,20 @@ class LibraryGridView(QWidget):
 
         item_metadata = list_item.data(Qt.ItemDataRole.UserRole + 2)
         if isinstance(item_metadata, tuple) and item_metadata[0] == "collection":
-            if item_metadata[1] == "custom":
-                context_menu = QMenu(self)
+            collection_kind = str(item_metadata[1] or "tmdb")
+            context_menu = QMenu(self)
+            change_poster_action = QAction("Change Poster...", self)
+            change_poster_action.triggered.connect(
+                lambda: self._open_collection_poster_dialog(item_title, collection_kind)
+            )
+            context_menu.addAction(change_poster_action)
+            if collection_kind == "custom":
                 delete_action = QAction("Delete Custom Collection", self)
                 delete_action.triggered.connect(
                     lambda: self.controller.delete_custom_collection_async(item_title)
                 )
                 context_menu.addAction(delete_action)
-                context_menu.exec(self.series_list_widget.mapToGlobal(position))
+            context_menu.exec(self.series_list_widget.mapToGlobal(position))
             return
 
         item_data = self.controller.cached_library_data.get(item_title, {})
