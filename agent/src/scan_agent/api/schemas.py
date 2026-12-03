@@ -28,6 +28,9 @@ class ConfigUpdate(BaseModel):
     myanimelist_client_id: str | None = None
     myanimelist_client_secret: str | None = None
     clear_myanimelist_client_secret: bool | None = None
+    jellyfin_url: str | None = None
+    jellyfin_api_key: str | None = None
+    clear_jellyfin_api_key: bool | None = None
     cache_directory: str | None = None
     log_directory: str | None = None
     log_level: str | None = None

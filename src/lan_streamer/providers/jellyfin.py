@@ -8,6 +8,8 @@ Jellyfin is used only to:
 """
 
 import logging
+import threading
+from typing import Any
 
 import requests
 
@@ -410,17 +412,100 @@ class JellyfinClient:
             f"Setting watched status of item '{item_id}' to {watched} in Jellyfin..."
         )
         try:
+            url = f"{self._get_base_url()}/Users/{user_id}/PlayedItems/{item_id}"
             if watched:
-                url = f"{self._get_base_url()}/Users/{user_id}/PlayedItems/{item_id}"
-                self.session.post(url, headers=self._get_headers(), timeout=5)
+                response = self.session.post(
+                    url, headers=self._get_headers(), timeout=5
+                )
             else:
-                url = f"{self._get_base_url()}/Users/{user_id}/PlayedItems/{item_id}"
-                self.session.delete(url, headers=self._get_headers(), timeout=5)
+                response = self.session.delete(
+                    url, headers=self._get_headers(), timeout=5
+                )
+            response.raise_for_status()
             logger.info(
                 f"Successfully updated watched status for item '{item_id}' in Jellyfin."
             )
         except Exception:
             logger.exception(f"Error setting watched status for {item_id}")
+
+
+def _resolve_jellyfin_item_id(
+    update_item: dict[str, Any],
+    correlation_data: dict[str, Any],
+) -> str | None:
+    """Resolve a Jellyfin item identifier from cached correlation maps."""
+    existing_jellyfin_id = update_item.get("jellyfin_id")
+    if existing_jellyfin_id:
+        return str(existing_jellyfin_id)
+
+    path_map = correlation_data.get("path_map", {})
+    item_path = update_item.get("path")
+    if item_path and isinstance(path_map, dict):
+        matched_entry = path_map.get(item_path)
+        if isinstance(matched_entry, dict) and matched_entry.get("id"):
+            return str(matched_entry["id"])
+
+    tmdb_episode_map = correlation_data.get("tmdb_episode_map", {})
+    tmdb_identifier = update_item.get("tmdb_episode_identifier")
+    if tmdb_identifier and isinstance(tmdb_episode_map, dict):
+        matched_id = tmdb_episode_map.get(str(tmdb_identifier))
+        if matched_id:
+            return str(matched_id)
+
+    name_map = correlation_data.get("name_map", {})
+    series_name = update_item.get("series_name")
+    episode_name = update_item.get("episode_name")
+    if series_name and episode_name and isinstance(name_map, dict):
+        matched_id = name_map.get((str(series_name).lower(), str(episode_name).lower()))
+        if matched_id:
+            return str(matched_id)
+
+    return None
+
+
+def _push_jellyfin_watch_updates(jellyfin_updates: list[dict[str, Any]]) -> None:
+    """Resolve item IDs if needed and push watched statuses to Jellyfin."""
+    needs_correlation = any(not item.get("jellyfin_id") for item in jellyfin_updates)
+    correlation_data: dict[str, Any] = (
+        jellyfin_client.get_jellyfin_correlation_data() if needs_correlation else {}
+    )
+    for update_item in jellyfin_updates:
+        resolved_item_id = _resolve_jellyfin_item_id(update_item, correlation_data)
+        if not resolved_item_id:
+            logger.info(
+                "Skipping Jellyfin push: could not resolve Jellyfin item ID for %s '%s'",
+                update_item.get("media_type", "item"),
+                update_item.get("path") or update_item.get("media_id"),
+            )
+            continue
+        jellyfin_client.set_watched_status(
+            resolved_item_id, bool(update_item.get("watched", True))
+        )
+
+
+def trigger_jellyfin_push_async(jellyfin_updates: list[dict[str, Any]]) -> None:
+    """Asynchronously push watch status updates to Jellyfin in a background thread."""
+    if not jellyfin_updates:
+        return
+    if not jellyfin_client.is_configured():
+        logger.info(
+            "Skipping Jellyfin push for %d item(s) (not configured)",
+            len(jellyfin_updates),
+        )
+        return
+
+    logger.info(
+        "Triggering background Jellyfin push for %d item(s)",
+        len(jellyfin_updates),
+    )
+
+    def _run() -> None:
+        try:
+            _push_jellyfin_watch_updates(jellyfin_updates)
+        except Exception:
+            logger.exception("Background Jellyfin watch push failed")
+
+    threading.Thread(target=_run, daemon=True).start()
 
 
 jellyfin_client = JellyfinClient()

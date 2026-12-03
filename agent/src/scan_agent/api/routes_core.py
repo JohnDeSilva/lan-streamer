@@ -60,6 +60,11 @@ def _serialize_config(config: AgentConfig) -> dict[str, Any]:
             _MASKED_PASSWORD if config.myanimelist_client_secret else ""
         ),
         "myanimelist_authenticated": bool(config.myanimelist_access_token.strip()),
+        "jellyfin_url": config.jellyfin_url,
+        "jellyfin_api_key": (_MASKED_PASSWORD if config.jellyfin_api_key else ""),
+        "jellyfin_configured": bool(
+            config.jellyfin_url.strip() and config.jellyfin_api_key.strip()
+        ),
         "database_path": config.database_path,
         "log_directory": config.log_directory,
         "cache_directory": config.cache_directory,
@@ -125,6 +130,19 @@ def update_config(request: Request, update: ConfigUpdate) -> dict[str, Any]:
         changes["myanimelist_client_secret"] = mal_secret.strip()
     if isinstance(changes.get("myanimelist_client_id"), str):
         changes["myanimelist_client_id"] = changes["myanimelist_client_id"].strip()
+    if changes.get("clear_jellyfin_api_key"):
+        config.set("jellyfin_api_key", "")
+        changes.pop("clear_jellyfin_api_key", None)
+        logger.info("Jellyfin API key cleared via API")
+    jellyfin_api_key_value = changes.get("jellyfin_api_key")
+    if jellyfin_api_key_value in (None, "", _MASKED_PASSWORD) or (
+        isinstance(jellyfin_api_key_value, str) and not jellyfin_api_key_value.strip()
+    ):
+        changes.pop("jellyfin_api_key", None)
+    elif isinstance(jellyfin_api_key_value, str):
+        changes["jellyfin_api_key"] = jellyfin_api_key_value.strip()
+    if isinstance(changes.get("jellyfin_url"), str):
+        changes["jellyfin_url"] = changes["jellyfin_url"].strip()
     for key, value in changes.items():
         config.set(key, value)
         if key == "log_level" and isinstance(value, str):
