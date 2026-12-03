@@ -1,7 +1,9 @@
 import logging
 import os
+import shlex
 import stat
 import sys
+from pathlib import Path
 
 import requests
 from PySide6.QtCore import QThread, Signal
@@ -472,3 +474,133 @@ class InstallWorker(QThread):
                 "InstallWorker: failed to replace executable — %s", error_message
             )
             self.finished.emit(False, error_message)
+
+
+def get_macos_app_bundle_path(executable_path: str | Path | None = None) -> Path | None:
+    """Return the enclosing macOS ``.app`` bundle path when running frozen.
+
+    Expects the standard PyInstaller macOS bundle layout:
+    ``<Application>.app/Contents/MacOS/<executable>``.
+    Returns ``None`` on non-macOS platforms, non-frozen runs (unless an explicit
+    ``executable_path`` is supplied for testing), or when the executable is not
+    inside a ``.app`` bundle or is running directly from a mounted ``/Volumes/``
+    disk image.
+    """
+    if executable_path is None:
+        if sys.platform != "darwin" or not getattr(sys, "frozen", False):
+            return None
+        resolved_executable = Path(sys.executable).resolve()
+    else:
+        resolved_executable = Path(executable_path).resolve()
+
+    macos_directory = resolved_executable.parent
+    contents_directory = macos_directory.parent
+    bundle_directory = contents_directory.parent
+
+    if (
+        macos_directory.name != "MacOS"
+        or contents_directory.name != "Contents"
+        or bundle_directory.suffix != ".app"
+    ):
+        return None
+
+    if str(bundle_directory).startswith("/Volumes/"):
+        logger.warning(
+            "get_macos_app_bundle_path: running from read-only volume '%s'; skipping in-place bundle replacement",
+            bundle_directory,
+        )
+        return None
+
+    return bundle_directory
+
+
+def create_macos_update_script(
+    process_identifier: int,
+    disk_image_path: Path,
+    target_application_path: Path,
+    script_path: Path | None = None,
+    log_path: Path | None = None,
+) -> Path:
+    """Create an executable bash script that replaces a macOS ``.app`` from a ``.dmg``.
+
+    The script waits for ``process_identifier`` to exit, mounts ``disk_image_path``
+    silently via ``hdiutil``, copies the contained ``.app`` bundle over
+    ``target_application_path`` using ``ditto`` (prompting via ``osascript`` with
+    administrator privileges if the target directory is not writable), clears
+    quarantine attributes, relaunches the updated application, and cleans up.
+    """
+    resolved_script_path = script_path or (
+        disk_image_path.parent / "apply_macos_update.sh"
+    )
+    resolved_log_path = log_path or (disk_image_path.parent / "apply_macos_update.log")
+
+    quoted_disk_image = shlex.quote(str(disk_image_path))
+    quoted_target_application = shlex.quote(str(target_application_path))
+    quoted_target_parent = shlex.quote(str(target_application_path.parent))
+    quoted_log = shlex.quote(str(resolved_log_path))
+
+    script_content = f"""#!/bin/bash
+set -euo pipefail
+
+exec > {quoted_log} 2>&1
+echo "Starting macOS update installation at $(date)"
+
+TARGET_PROCESS_IDENTIFIER={int(process_identifier)}
+DISK_IMAGE_PATH={quoted_disk_image}
+TARGET_APPLICATION_PATH={quoted_target_application}
+TARGET_PARENT_DIRECTORY={quoted_target_parent}
+
+WAIT_ITERATIONS=0
+while kill -0 "$TARGET_PROCESS_IDENTIFIER" 2>/dev/null; do
+    sleep 0.2
+    WAIT_ITERATIONS=$((WAIT_ITERATIONS + 1))
+    if [ "$WAIT_ITERATIONS" -ge 150 ]; then
+        echo "Timed out waiting for process $TARGET_PROCESS_IDENTIFIER; sending SIGKILL."
+        kill -9 "$TARGET_PROCESS_IDENTIFIER" 2>/dev/null || true
+        sleep 0.5
+        break
+    fi
+done
+
+MOUNT_POINT=$(mktemp -d /tmp/lan_streamer_update.XXXXXX)
+cleanup() {{
+    hdiutil detach "$MOUNT_POINT" -force -quiet 2>/dev/null || true
+    rmdir "$MOUNT_POINT" 2>/dev/null || true
+}}
+trap cleanup EXIT
+
+echo "Mounting disk image: $DISK_IMAGE_PATH"
+hdiutil attach "$DISK_IMAGE_PATH" -mountpoint "$MOUNT_POINT" -nobrowse -noautoopen -quiet
+
+SOURCE_APPLICATION_PATH=$(find "$MOUNT_POINT" -maxdepth 1 -name "*.app" -print -quit)
+if [ -z "$SOURCE_APPLICATION_PATH" ] || [ ! -d "$SOURCE_APPLICATION_PATH" ]; then
+    echo "Error: No .app bundle found inside $MOUNT_POINT"
+    exit 1
+fi
+
+echo "Replacing $TARGET_APPLICATION_PATH with $SOURCE_APPLICATION_PATH"
+if [ -w "$TARGET_PARENT_DIRECTORY" ] && {{ [ ! -e "$TARGET_APPLICATION_PATH" ] || [ -w "$TARGET_APPLICATION_PATH" ]; }}; then
+    rm -rf "$TARGET_APPLICATION_PATH"
+    ditto "$SOURCE_APPLICATION_PATH" "$TARGET_APPLICATION_PATH"
+    xattr -dr com.apple.quarantine "$TARGET_APPLICATION_PATH" 2>/dev/null || true
+else
+    echo "Target requires administrator privileges; prompting user."
+    QUOTED_SOURCE_FOR_SHELL=$(printf "%q" "$SOURCE_APPLICATION_PATH")
+    QUOTED_TARGET_FOR_SHELL=$(printf "%q" "$TARGET_APPLICATION_PATH")
+    osascript -e "do shell script \\"rm -rf $QUOTED_TARGET_FOR_SHELL && ditto $QUOTED_SOURCE_FOR_SHELL $QUOTED_TARGET_FOR_SHELL && (xattr -dr com.apple.quarantine $QUOTED_TARGET_FOR_SHELL 2>/dev/null || true)\\" with administrator privileges"
+fi
+
+rm -f "$DISK_IMAGE_PATH"
+echo "Relaunching updated application: $TARGET_APPLICATION_PATH"
+open -n "$TARGET_APPLICATION_PATH"
+rm -f "$0"
+"""
+
+    resolved_script_path.parent.mkdir(parents=True, exist_ok=True)
+    resolved_script_path.write_text(script_content, encoding="utf-8")
+    os.chmod(resolved_script_path, 0o755)
+    logger.info(
+        "create_macos_update_script: created detached macOS updater script at '%s'",
+        resolved_script_path,
+    )
+    return resolved_script_path
