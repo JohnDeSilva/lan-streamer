@@ -535,3 +535,93 @@ def test_cast_detail_cast_entry_without_series_or_movie(qtbot: Any) -> None:
     # Current behavior: layout is empty because orphan entry is skipped
     # and "No filmography" label only shows when query returns zero results
     assert view._filmography_layout.count() == 0
+
+
+def test_cast_detail_shows_movies_and_series_across_local_and_remote_libraries(
+    qtbot: Any,
+) -> None:
+    """CastDetailView shows movies and TV shows from both local DB and remote MediaCast rows."""
+    from lan_streamer.services.metadata_cast import fetch_tmdb_cast_entries
+
+    with get_session() as cleanup_session:
+        cleanup_session.execute(text("PRAGMA foreign_keys = OFF"))
+        cleanup_session.execute(MediaCast.__table__.delete())
+        cleanup_session.execute(Person.__table__.delete())
+        cleanup_session.execute(Movie.__table__.delete())
+        cleanup_session.execute(Series.__table__.delete())
+        cleanup_session.execute(text("PRAGMA foreign_keys = ON"))
+
+    # 1. Local Movie + MediaCast entry in "Local Movies"
+    with get_session() as session:
+        local_movie = Movie(
+            library_name="Local Movies",
+            name="Step Brothers",
+            poster_path="",
+        )
+        session.add(local_movie)
+        session.flush()
+        local_movie_id = local_movie.id
+
+    with (
+        patch(
+            "lan_streamer.services.metadata_cast.tmdb_client.is_configured",
+            return_value=True,
+        ),
+        patch(
+            "lan_streamer.services.metadata_cast.tmdb_client.get_series_credits",
+            return_value={
+                "crew": [],
+                "cast": [
+                    {
+                        "id": 36801,
+                        "name": "Adam Scott",
+                        "character": "Mark Scout",
+                        "order": 0,
+                        "profile_path": "",
+                    }
+                ],
+            },
+        ),
+    ):
+        remote_series_cast = fetch_tmdb_cast_entries(
+            "95396",
+            media_type="tv",
+            media_title="Severance",
+            library_name="Remote TV",
+            poster_path="",
+        )
+
+    assert len(remote_series_cast) == 1
+    person_id = remote_series_cast[0]["person_id"]
+    assert person_id is not None
+
+    # Link the same Person to the local movie too
+    with get_session() as session:
+        session.add(
+            MediaCast(
+                person_id=person_id,
+                movie_id=local_movie_id,
+                role="actor",
+                character="Derek",
+                sort_order=0,
+            )
+        )
+
+    view = CastDetailView()
+    qtbot.addWidget(view)
+    view.display_person(person_id)
+
+    assert view._name_label.text() == "Adam Scott"
+    assert view._filmography_layout.count() == 2
+
+    clicked_items: list[tuple[str, str]] = []
+    view.media_item_clicked.connect(
+        lambda media_type, media_id: clicked_items.append((media_type, media_id))
+    )
+    for index in range(view._filmography_layout.count()):
+        card = view._filmography_layout.itemAt(index).widget()
+        assert card is not None
+        card.mousePressEvent(None)
+
+    assert ("series", "remote:Remote TV:Severance") in clicked_items
+    assert ("movie", local_movie_id) in clicked_items

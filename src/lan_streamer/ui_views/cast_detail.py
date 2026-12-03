@@ -173,7 +173,45 @@ class CastDetailView(QWidget):
             self._filmography_layout.addWidget(no_film_label)
             return
 
+        seen_entries: set[tuple[str, str, str]] = set()
         for cast_entry in filmography:
+            # Determine what media this entry is for
+            if cast_entry.series:
+                title = cast_entry.series.name or "Unknown Series"
+                media_type = "series"
+                media_id = cast_entry.series.id
+                poster_path = cast_entry.series.poster_path
+                library_label = cast_entry.series.library_name or ""
+            elif cast_entry.movie:
+                title = cast_entry.movie.name or "Unknown Movie"
+                media_type = "movie"
+                media_id = cast_entry.movie.id
+                poster_path = cast_entry.movie.poster_path
+                library_label = cast_entry.movie.library_name or ""
+            elif cast_entry.media_title and cast_entry.media_type in (
+                "series",
+                "movie",
+            ):
+                title = cast_entry.media_title
+                media_type = cast_entry.media_type
+                library_label = cast_entry.library_name or ""
+                media_id = f"remote:{library_label}:{title}"
+                poster_path = cast_entry.poster_path
+            else:
+                continue
+
+            dedup_key = (media_type, title, library_label)
+            if dedup_key in seen_entries:
+                continue
+            seen_entries.add(dedup_key)
+
+            role_parts = [f"Role: {cast_entry.role}"]
+            if cast_entry.character:
+                role_parts.append(f"as {cast_entry.character}")
+            if library_label:
+                role_parts.append(f"• {library_label}")
+            subtitle = " ".join(role_parts)
+
             card = QFrame()
             card.setFrameShape(QFrame.Shape.StyledPanel)
             card.setStyleSheet(
@@ -182,28 +220,6 @@ class CastDetailView(QWidget):
             )
             card_layout = QHBoxLayout(card)
             card_layout.setSpacing(12)
-
-            # Determine what media this entry is for
-            if cast_entry.series:
-                title = cast_entry.series.name or "Unknown Series"
-                media_type = "series"
-                media_id = cast_entry.series.id
-                poster_path = cast_entry.series.poster_path
-                role_parts = [f"Role: {cast_entry.role}"]
-                if cast_entry.character:
-                    role_parts.append(f"as {cast_entry.character}")
-                subtitle = " ".join(role_parts)
-            elif cast_entry.movie:
-                title = cast_entry.movie.name or "Unknown Movie"
-                media_type = "movie"
-                media_id = cast_entry.movie.id
-                poster_path = cast_entry.movie.poster_path
-                role_parts = [f"Role: {cast_entry.role}"]
-                if cast_entry.character:
-                    role_parts.append(f"as {cast_entry.character}")
-                subtitle = " ".join(role_parts)
-            else:
-                continue
 
             # Poster thumbnail - fixed width, stretches to full row height
             poster_label = QLabel()
