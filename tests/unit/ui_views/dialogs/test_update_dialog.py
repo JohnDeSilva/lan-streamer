@@ -264,3 +264,51 @@ def test_launch_detached_clean_env(dialog) -> None:
         assert "PYI_LOG_LEVEL" not in env
         assert env["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
         assert env["LD_LIBRARY_PATH"] == "orig_path"
+
+
+def test_update_dialog_finished_macos_app_bundle_replaces_in_place(
+    dialog, tmp_path
+) -> None:
+    downloaded_dmg = tmp_path / "lan-streamer-macos.dmg"
+    downloaded_dmg.write_text("dmg", encoding="utf-8")
+    target_bundle = tmp_path / "Applications" / "Lan Streamer.app"
+    expected_script = tmp_path / "apply_macos_update.sh"
+
+    with (
+        patch("sys.platform", "darwin"),
+        patch(
+            "lan_streamer.ui_views.dialogs.update_dialog.get_macos_app_bundle_path",
+            return_value=target_bundle,
+        ),
+        patch(
+            "lan_streamer.ui_views.dialogs.update_dialog.create_macos_update_script",
+            return_value=expected_script,
+        ) as mock_create_script,
+        patch.object(dialog, "_launch_detached_clean_env") as mock_launch,
+        patch.object(dialog, "_quit_application_for_update") as mock_quit_for_update,
+    ):
+        dialog.on_finished(True, str(downloaded_dmg))
+
+        mock_create_script.assert_called_once()
+        mock_launch.assert_called_once_with("/bin/bash", [str(expected_script)])
+        mock_quit_for_update.assert_called_once()
+        assert dialog.progress_label.text() == "Installing update and restarting..."
+
+
+def test_update_dialog_finished_macos_non_bundle_opens_dmg(dialog, tmp_path) -> None:
+    downloaded_dmg = tmp_path / "lan-streamer-macos.dmg"
+    downloaded_dmg.write_text("dmg", encoding="utf-8")
+
+    with (
+        patch("sys.platform", "darwin"),
+        patch(
+            "lan_streamer.ui_views.dialogs.update_dialog.get_macos_app_bundle_path",
+            return_value=None,
+        ),
+        patch.object(dialog, "_launch_detached_clean_env") as mock_launch,
+        patch.object(dialog, "_quit_application_for_update") as mock_quit_for_update,
+    ):
+        dialog.on_finished(True, str(downloaded_dmg))
+
+        mock_launch.assert_called_once_with("open", [str(downloaded_dmg)])
+        mock_quit_for_update.assert_called_once()
