@@ -649,3 +649,78 @@ def test_update_check_worker_rc_to_sub_release(qtbot) -> None:
             release_info["download_url"] == "https://example.invalid/download/rc0_1.exe"
         )
         assert error_message == ""
+
+
+def test_get_macos_app_bundle_path_detects_bundle(tmp_path) -> None:
+    from lan_streamer.system.updater import get_macos_app_bundle_path
+
+    bundle_path = tmp_path / "Applications" / "Lan Streamer.app"
+    executable_path = bundle_path / "Contents" / "MacOS" / "lan-streamer"
+    executable_path.parent.mkdir(parents=True)
+    executable_path.write_text("", encoding="utf-8")
+
+    assert get_macos_app_bundle_path(executable_path) == bundle_path.resolve()
+
+
+def test_get_macos_app_bundle_path_returns_none_for_non_bundle(tmp_path) -> None:
+    from lan_streamer.system.updater import get_macos_app_bundle_path
+
+    executable_path = tmp_path / "usr" / "local" / "bin" / "lan-streamer"
+    executable_path.parent.mkdir(parents=True)
+    executable_path.write_text("", encoding="utf-8")
+
+    assert get_macos_app_bundle_path(executable_path) is None
+
+
+def test_get_macos_app_bundle_path_skips_volumes_dmg() -> None:
+    from lan_streamer.system.updater import get_macos_app_bundle_path
+
+    assert (
+        get_macos_app_bundle_path(
+            "/Volumes/Lan Streamer/Lan Streamer.app/Contents/MacOS/lan-streamer"
+        )
+        is None
+    )
+
+
+def test_get_macos_app_bundle_path_uses_sys_frozen_and_platform() -> None:
+    from lan_streamer.system.updater import get_macos_app_bundle_path
+
+    with (
+        patch("lan_streamer.system.updater.sys.platform", "linux"),
+        patch("lan_streamer.system.updater.sys.frozen", True, create=True),
+    ):
+        assert get_macos_app_bundle_path() is None
+
+    with (
+        patch("lan_streamer.system.updater.sys.platform", "darwin"),
+        patch("lan_streamer.system.updater.sys.frozen", False, create=True),
+    ):
+        assert get_macos_app_bundle_path() is None
+
+
+def test_create_macos_update_script(tmp_path) -> None:
+    import os
+
+    from lan_streamer.system.updater import create_macos_update_script
+
+    disk_image_path = tmp_path / "updates" / "lan-streamer-macos.dmg"
+    disk_image_path.parent.mkdir(parents=True)
+    disk_image_path.write_text("dmg", encoding="utf-8")
+    target_application_path = tmp_path / "Applications" / "Lan Streamer.app"
+
+    script_path = create_macos_update_script(
+        process_identifier=12345,
+        disk_image_path=disk_image_path,
+        target_application_path=target_application_path,
+    )
+
+    assert script_path.exists()
+    assert os.access(script_path, os.X_OK)
+    content = script_path.read_text(encoding="utf-8")
+    assert "TARGET_PROCESS_IDENTIFIER=12345" in content
+    assert "hdiutil attach" in content
+    assert "ditto" in content
+    assert "open -n" in content
+    assert str(target_application_path) in content
+    assert str(disk_image_path) in content

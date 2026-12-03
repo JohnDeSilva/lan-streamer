@@ -1,6 +1,7 @@
 import logging
 import os
 import sys
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -17,7 +18,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from lan_streamer.system.updater import DownloadWorker, InstallWorker
+from lan_streamer.system.updater import (
+    DownloadWorker,
+    InstallWorker,
+    create_macos_update_script,
+    get_macos_app_bundle_path,
+)
 from lan_streamer.ui_views.proxy import QMessageBox
 
 if TYPE_CHECKING:
@@ -239,18 +245,35 @@ class UpdateDialog(QDialog):
 
                 # Open/execute program
                 if sys.platform == "darwin":
-                    logger.info(
-                        f"UpdateDialog: launching update on macOS using 'open': {program_path}"
-                    )
-                    self._launch_detached_clean_env("open", [str(program_path)])
+                    target_application_bundle = get_macos_app_bundle_path()
+                    if target_application_bundle is not None:
+                        self.progress_label.setText(
+                            "Installing update and restarting..."
+                        )
+                        logger.info(
+                            "UpdateDialog: staging automated macOS bundle replacement for '%s' from '%s'",
+                            target_application_bundle,
+                            program_path,
+                        )
+                        update_script_path = create_macos_update_script(
+                            process_identifier=os.getpid(),
+                            disk_image_path=program_path,
+                            target_application_path=target_application_bundle,
+                        )
+                        self._launch_detached_clean_env(
+                            "/bin/bash", [str(update_script_path)]
+                        )
+                    else:
+                        logger.info(
+                            f"UpdateDialog: launching update on macOS using 'open': {program_path}"
+                        )
+                        self._launch_detached_clean_env("open", [str(program_path)])
                 else:
                     logger.info(f"UpdateDialog: launching update: {program_path}")
                     self._launch_detached_clean_env(str(program_path))
 
                 # Close all windows and quit the current running application
-                self.accept()
-                QApplication.closeAllWindows()
-                QApplication.quit()
+                self._quit_application_for_update()
         else:
             logger.error(f"UpdateDialog: download failed: {error_message_or_path}")
             QMessageBox.critical(
@@ -280,9 +303,7 @@ class UpdateDialog(QDialog):
             # Start the updated executable
             self._launch_detached_clean_env(sys.executable)
 
-            self.accept()
-            QApplication.closeAllWindows()
-            QApplication.quit()
+            self._quit_application_for_update()
         else:
             logger.error(f"UpdateDialog: in-place installation failed: {error_message}")
             QMessageBox.critical(
@@ -315,6 +336,20 @@ class UpdateDialog(QDialog):
                 event.ignore()
         else:
             event.accept()
+
+    def _quit_application_for_update(self) -> None:
+        """Close all windows and ensure the process exits promptly for update."""
+        logger.info("UpdateDialog: initiating application shutdown for update.")
+        self.accept()
+        QApplication.closeAllWindows()
+        QApplication.quit()
+        # Under qasync and nested modal dialog loops on macOS, QApplication.quit()
+        # can close windows without terminating the process immediately. Arm a
+        # daemon safety timer so aboutToQuit cleanup can run before forced exit.
+        if "pytest" not in sys.modules:
+            force_exit_timer = threading.Timer(1.5, os._exit, args=(0,))
+            force_exit_timer.daemon = True
+            force_exit_timer.start()
 
     def _launch_detached_clean_env(
         self, executable_path: str, arguments: list[str] | None = None
