@@ -2032,3 +2032,45 @@ def test_update_playback_position_cancels_superseded_task(mock_controller) -> No
     ):
         mock_controller.update_playback_position("/mnt/media/Show/S01E01.mkv", 600)
         mock_task.cancel.assert_called_once()
+
+
+def test_controller_trigger_series_refresh_dispatches_to_remote_agent(
+    mock_controller,
+) -> None:
+    """Refreshing a movie or series in a pure remote library refreshes it on the agent."""
+    mock_controller._config.libraries = {
+        "Remote Movies": {
+            "type": "movie",
+            "management_type": "remote",
+            "agent_url": "http://127.0.0.1:8800",
+            "remote_library_id": "remote-movies-1",
+            "sources": [
+                {
+                    "type": "agent",
+                    "agent_url": "http://127.0.0.1:8800",
+                    "source_id": "remote-movies-1",
+                }
+            ],
+        }
+    }
+    mock_controller.current_library_name = "Remote Movies"
+    mock_controller.cached_library_data = {
+        "Heat (1995)": {
+            "name": "Heat (1995)",
+            "tmdb_identifier": "949",
+            "path": "/movies/Heat (1995)/Heat.mkv",
+        }
+    }
+
+    with (
+        patch.object(mock_controller.worker_manager.refresh, "start") as mock_local,
+        patch(
+            "lan_streamer.services.scan_agent_client.scan_agent_client.match_metadata"
+        ) as mock_match,
+        patch.object(mock_controller, "_queue_remote_sync") as mock_sync,
+    ):
+        mock_controller.trigger_series_refresh("Heat (1995)")
+
+    mock_local.assert_not_called()
+    mock_match.assert_called_once()
+    mock_sync.assert_called_once_with("Remote Movies")
