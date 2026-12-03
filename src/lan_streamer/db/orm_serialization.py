@@ -2,6 +2,7 @@ import json
 import logging
 from typing import Any
 
+from sqlalchemy import inspect as sqlalchemy_inspect
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
@@ -244,6 +245,22 @@ def _build_movie_dict(movie: Movie) -> dict[str, Any]:
             if movie_library.library_name not in origin_libraries:
                 origin_libraries.append(movie_library.library_name)
 
+    custom_collections: list[dict[str, Any]] = []
+    if "custom_collection_items" not in sqlalchemy_inspect(movie).unloaded:
+        sorted_collection_items = sorted(
+            movie.custom_collection_items,
+            key=lambda item: (item.sort_order or 0, item.id),
+        )
+        for collection_item in sorted_collection_items:
+            if collection_item.collection is not None:
+                custom_collections.append(
+                    {
+                        "id": collection_item.collection.id,
+                        "name": collection_item.collection.name,
+                        "sort_order": collection_item.sort_order,
+                    }
+                )
+
     return {
         "name": movie.name,
         "path": path,
@@ -262,6 +279,7 @@ def _build_movie_dict(movie: Movie) -> dict[str, Any]:
         "year": movie.year or 0,
         "collection_identifier": movie.collection_identifier,
         "collection_name": movie.collection_name or "",
+        "custom_collections": custom_collections,
         "watched": watched,
         "last_played_position": last_played_position,
         "last_played_at": last_played_at,

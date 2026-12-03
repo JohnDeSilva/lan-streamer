@@ -502,3 +502,39 @@ def test_movie_detail_shows_collection_instead_of_similar_movies(qtbot: Any) -> 
 
     assert view._related_header.text() == "Dune Collection"
     assert view._related_grid.count() == 2
+
+
+def test_movie_detail_shows_custom_collection_when_no_tmdb_collection(
+    qtbot: Any,
+) -> None:
+    """Standalone movies in a custom collection show that custom collection strip."""
+    controller = Controller()
+    controller.cached_library_data = {
+        "Heat (1995)": {
+            "name": "Heat (1995)",
+            "path": "/movies/Heat.mkv",
+            "tmdb_name": "Heat",
+            "year": 1995,
+            "genre": "Crime",
+            "custom_collections": [
+                {"id": "c1", "name": "4K Favorites", "sort_order": 0}
+            ],
+        },
+        "Collateral (2004)": {
+            "name": "Collateral (2004)",
+            "path": "/movies/Collateral.mkv",
+            "tmdb_name": "Collateral",
+            "year": 2004,
+            "genre": "Thriller",
+            "custom_collections": [
+                {"id": "c1", "name": "4K Favorites", "sort_order": 1}
+            ],
+        },
+    }
+
+    view = MovieDetailView(controller)
+    qtbot.addWidget(view)
+    view.populate_movie_details("Heat (1995)")
+
+    assert view._related_header.text() == "4K Favorites"
+    assert view._related_grid.count() == 1

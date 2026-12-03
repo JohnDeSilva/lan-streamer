@@ -656,6 +656,41 @@ def test_movie_details_dialog_refresh(mock_opt_controller, qtbot):
         mock_refresh.assert_called_once_with("Test Movie")
 
 
+def test_movie_details_dialog_collections_fields_and_save(
+    mock_opt_controller, qtbot
+) -> None:
+    mock_opt_controller.cached_library_data["Test Movie"]["collection_name"] = (
+        "Dune Collection"
+    )
+    mock_opt_controller.cached_library_data["Test Movie"]["custom_collections"] = [
+        {"id": "c1", "name": "4K Favorites", "sort_order": 0}
+    ]
+
+    dialog = MovieDetailsDialog(
+        "Test Movie", "/media/movies/Test Movie.mkv", mock_opt_controller
+    )
+    qtbot.addWidget(dialog)
+
+    assert dialog.tmdb_collection_edit.isReadOnly()
+    assert dialog.tmdb_collection_edit.text() == "Dune Collection"
+    assert dialog.custom_collections_edit.text() == "4K Favorites"
+
+    dialog.custom_collections_edit.setText("4K Favorites, Sci-Fi Picks")
+    with (
+        patch.object(mock_opt_controller, "update_movie_metadata"),
+        patch.object(
+            mock_opt_controller, "save_movie_custom_collections_async"
+        ) as mock_save_collections,
+    ):
+        dialog._on_save_clicked()
+        mock_save_collections.assert_called_once()
+        assert mock_save_collections.call_args.args[0] == "Test Movie"
+        assert mock_save_collections.call_args.args[1] == [
+            "4K Favorites",
+            "Sci-Fi Picks",
+        ]
+
+
 def test_series_details_dialog_save_checkbox_persistence(mock_series_controller, qtbot):
     mock_series_controller.cached_library_data["Cosmos"]["metadata"][
         "tmdb_identifier"
