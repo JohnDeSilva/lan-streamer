@@ -344,18 +344,32 @@ class MyAnimeListClient:
 
 def trigger_mal_push_async(anime_id: int, num_watched_episodes: int) -> None:
     """Asynchronously push watch status to MyAnimeList in a background thread."""
-    if myanimelist_client.is_configured() and myanimelist_client.is_authenticated():
-        import threading
+    configured = myanimelist_client.is_configured()
+    authenticated = myanimelist_client.is_authenticated()
+    if not configured or not authenticated:
+        logger.info(
+            "Skipping MyAnimeList push for anime_id=%s (configured=%s, authenticated=%s)",
+            anime_id,
+            configured,
+            authenticated,
+        )
+        return
 
-        def _run() -> None:
-            try:
-                myanimelist_client.update_watched_status(anime_id, num_watched_episodes)
-            except Exception:
-                logger.exception(
-                    f"Background MyAnimeList push failed for anime {anime_id}"
-                )
+    import threading
 
-        threading.Thread(target=_run, daemon=True).start()
+    logger.info(
+        "Triggering background MyAnimeList push for anime_id=%s (watched_episodes=%s)",
+        anime_id,
+        num_watched_episodes,
+    )
+
+    def _run() -> None:
+        try:
+            myanimelist_client.update_watched_status(anime_id, num_watched_episodes)
+        except Exception:
+            logger.exception(f"Background MyAnimeList push failed for anime {anime_id}")
+
+    threading.Thread(target=_run, daemon=True).start()
 
 
 myanimelist_client = MyAnimeListClient()
