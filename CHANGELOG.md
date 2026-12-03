@@ -1,3 +1,14 @@
+## v0.68.0rc0 (2026-12-03)
+
+### Feat
+
+- **agent**: push watch history updates to Jellyfin from remote agent
+
+### Fix
+
+- **mal**: preserve MAL mappings on agent scans and add watch-sync logging and tests
+- **search**: include remote library memory cache in media search
+
 ## v0.67.1 (2026-11-30)
 
 ### Fix
