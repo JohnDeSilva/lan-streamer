@@ -19,6 +19,7 @@ from sqlalchemy import (
     Boolean,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     UniqueConstraint,
@@ -99,6 +100,14 @@ class Series(Base):
         passive_deletes=True,
         order_by="Season.season_number",
     )
+    media_cast: Mapped[list[MediaCast]] = relationship(
+        "MediaCast",
+        back_populates="series",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        foreign_keys="MediaCast.series_id",
+        order_by="MediaCast.sort_order",
+    )
 
     __table_args__ = (
         UniqueConstraint("library_id", "folder_name", name="uq_series_library_folder"),
@@ -132,6 +141,14 @@ class Season(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
         order_by="Episode.episode_number",
+    )
+    media_cast: Mapped[list[MediaCast]] = relationship(
+        "MediaCast",
+        back_populates="season",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        foreign_keys="MediaCast.season_id",
+        order_by="MediaCast.sort_order",
     )
 
     __table_args__ = (
@@ -176,6 +193,14 @@ class Episode(Base):
         viewonly=True,
         uselist=True,
         order_by="MediaFile.path",
+    )
+    media_cast: Mapped[list[MediaCast]] = relationship(
+        "MediaCast",
+        back_populates="episode",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        foreign_keys="MediaCast.episode_id",
+        order_by="MediaCast.sort_order",
     )
 
     __table_args__ = (
@@ -242,6 +267,14 @@ class Movie(Base):
         back_populates="movie",
         cascade="all, delete-orphan",
         passive_deletes=True,
+    )
+    media_cast: Mapped[list[MediaCast]] = relationship(
+        "MediaCast",
+        back_populates="movie",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        foreign_keys="MediaCast.movie_id",
+        order_by="MediaCast.sort_order",
     )
 
     __table_args__ = (
@@ -384,5 +417,106 @@ class CustomCollectionItem(Base):
     __table_args__ = (
         UniqueConstraint(
             "collection_id", "movie_id", name="uq_agent_custom_collection_item"
+        ),
+    )
+
+
+class Person(Base):
+    """Person record (actor, director, crew member) in the agent database."""
+
+    __tablename__ = "people"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    tmdb_identifier: Mapped[int | None] = mapped_column(
+        Integer, unique=True, nullable=True
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    profile_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    biography: Mapped[str | None] = mapped_column(String, nullable=True)
+    birth_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    death_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    place_of_birth: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    also_known_as: Mapped[str | None] = mapped_column(String, nullable=True)
+    updated_at: Mapped[float] = mapped_column(Float, nullable=False, default=time.time)
+
+    media_cast: Mapped[list[MediaCast]] = relationship(
+        "MediaCast",
+        back_populates="person",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    __table_args__ = (
+        Index("idx_agent_people_tmdb_identifier", "tmdb_identifier"),
+        Index("idx_agent_people_name", "name"),
+    )
+
+
+class MediaCast(Base):
+    """Cast/crew assignment linking a :class:`Person` to a series, season, episode, or movie."""
+
+    __tablename__ = "media_cast"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    person_id: Mapped[int] = mapped_column(
+        ForeignKey("people.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    series_id: Mapped[int | None] = mapped_column(
+        ForeignKey("series.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    season_id: Mapped[int | None] = mapped_column(
+        ForeignKey("seasons.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    episode_id: Mapped[int | None] = mapped_column(
+        ForeignKey("episodes.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    movie_id: Mapped[int | None] = mapped_column(
+        ForeignKey("movies.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    role: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    character: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    job: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    department: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    tmdb_credit_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
+
+    person: Mapped[Person] = relationship("Person", back_populates="media_cast")
+    series: Mapped[Series | None] = relationship(
+        "Series", back_populates="media_cast", foreign_keys=[series_id]
+    )
+    season: Mapped[Season | None] = relationship(
+        "Season", back_populates="media_cast", foreign_keys=[season_id]
+    )
+    episode: Mapped[Episode | None] = relationship(
+        "Episode", back_populates="media_cast", foreign_keys=[episode_id]
+    )
+    movie: Mapped[Movie | None] = relationship(
+        "Movie", back_populates="media_cast", foreign_keys=[movie_id]
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "person_id",
+            "series_id",
+            "role",
+            "tmdb_credit_id",
+            name="uq_agent_media_cast_person_series",
+        ),
+        UniqueConstraint(
+            "person_id",
+            "movie_id",
+            "role",
+            "tmdb_credit_id",
+            name="uq_agent_media_cast_person_movie",
         ),
     )
