@@ -487,12 +487,11 @@ class MovieDetailView(QWidget):
         self._display_cast_section(cast_entries)
 
     def _resolve_target_library_name(self, movie_name: str) -> str:
-        """Resolve the owning library name for DB lookups (handles Movie Collections tab)."""
-        if self.controller.current_library_name == "Movie Collections":
-            movie_record = self.controller.cached_library_data.get(movie_name, {})
-            origin_libraries = movie_record.get("_origin_libraries") or []
-            if origin_libraries:
-                return str(origin_libraries[0])
+        """Resolve the owning library name for DB lookups."""
+        movie_record = self.controller.cached_library_data.get(movie_name, {})
+        origin_libraries = movie_record.get("_origin_libraries") or []
+        if origin_libraries:
+            return str(origin_libraries[0])
         return self.controller.current_library_name
 
     def _fetch_movie_db_and_cast(
@@ -1395,10 +1394,7 @@ class MovieDetailView(QWidget):
     @Slot()
     def on_library_loaded(self) -> None:
         library_config = config.libraries.get(self.controller.current_library_name, {})
-        is_movie = (
-            library_config.get("type", "tv") == "movie"
-            or self.controller.current_library_name == "Movie Collections"
-        )
+        is_movie = library_config.get("type", "tv") == "movie"
         if (
             is_movie
             and self.controller.selected_series_name
