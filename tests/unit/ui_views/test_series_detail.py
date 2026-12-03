@@ -492,3 +492,67 @@ def test_series_detail_view_mark_series_watched_toggle(qtbot: Any) -> None:
     with patch.object(controller, "mark_series_watched") as mock_mark_series:
         view.mark_series_button.click()
         mock_mark_series.assert_called_once_with("Breaking Bad", False)
+
+
+def test_populate_series_details_clears_stale_content_when_switching_async(
+    qtbot: Any,
+) -> None:
+    """Switching to a different series under an event loop clears stale tabs immediately."""
+    from unittest.mock import MagicMock
+
+    controller = Controller()
+    controller.cached_library_data = {
+        "Breaking Bad": {
+            "metadata": {"tmdb_name": "Breaking Bad"},
+            "metrics": {"total_episodes": 1, "watched_episodes": 0},
+            "seasons": {
+                "Season 1": {
+                    "episodes": [
+                        {"name": "Pilot", "watched": False, "path": "/p1"},
+                    ]
+                }
+            },
+        },
+        "Better Call Saul": {
+            "metadata": {"tmdb_name": "Better Call Saul", "overview": "Spin-off"},
+            "metrics": {"total_episodes": 1, "watched_episodes": 0},
+            "seasons": {},
+        },
+    }
+
+    view = SeriesDetailView(controller)
+    qtbot.addWidget(view)
+
+    # First populate Breaking Bad synchronously
+    with (
+        patch.object(view, "_fetch_series_db_and_cast", return_value=(None, [])),
+        patch(
+            "lan_streamer.ui_views.series_detail.tmdb_client.get_episode_groups",
+            return_value=[],
+        ),
+    ):
+        view.populate_series_details("Breaking Bad")
+
+    assert view.seasons_tab_widget.count() > 0
+    assert view._current_series_name == "Breaking Bad"
+
+    # Now simulate an active asyncio event loop when switching to Better Call Saul
+    mock_loop = MagicMock()
+    with (
+        patch("asyncio.get_running_loop", return_value=mock_loop),
+        patch.object(controller.async_task_manager, "create_task") as mock_create_task,
+        patch.object(
+            view, "_load_details_async", new=MagicMock(return_value=MagicMock())
+        ),
+    ):
+        # Refreshing the same series should keep existing tabs until async update finishes
+        view.populate_series_details("Breaking Bad")
+        assert view.seasons_tab_widget.count() > 0
+
+        # Switching to a different series must clear stale tabs and show loading placeholder
+        view.populate_series_details("Better Call Saul")
+        assert view.seasons_tab_widget.count() == 1
+        assert view.seasons_tab_widget.tabText(0) == "Loading..."
+        assert view._season_tables == {}
+        assert not view.play_next_button.isVisible()
+        assert mock_create_task.called
