@@ -256,6 +256,9 @@ class SettingsDialog(QDialog):
         self.enable_combined_view_checkbox: QCheckBox = QCheckBox(
             "Enable Combined Library View"
         )
+        self.enable_collections_tab_checkbox: QCheckBox = QCheckBox(
+            "Enable Movie Collections Tab (Shows movies belonging to a TMDB collection)"
+        )
         self.combined_views_list_widget: QListWidget = QListWidget()
         self.row_properties_group: QGroupBox = QGroupBox("Row Properties")
         self.row_name_input: QLineEdit = QLineEdit()
@@ -776,6 +779,7 @@ class SettingsDialog(QDialog):
 
         # Checkbox to enable/disable combined view
         combined_tab_main_layout.addWidget(self.enable_combined_view_checkbox)
+        combined_tab_main_layout.addWidget(self.enable_collections_tab_checkbox)
 
         # Content container
         combined_content_widget = QWidget()
@@ -1544,6 +1548,7 @@ class SettingsDialog(QDialog):
         self._refresh_library_selector()
 
         self.enable_combined_view_checkbox.setChecked(config.enable_combined_view)
+        self.enable_collections_tab_checkbox.setChecked(config.enable_collections_tab)
         self.staged_combined_views = [dict(row) for row in config.combined_views]
         self._refresh_combined_views_list()
 
@@ -3379,6 +3384,7 @@ class SettingsDialog(QDialog):
         config.libraries = normalized_libraries
         self._apply_staged_remote_agent_libraries()
         config.enable_combined_view = self.enable_combined_view_checkbox.isChecked()
+        config.enable_collections_tab = self.enable_collections_tab_checkbox.isChecked()
         config.combined_views = self.staged_combined_views
         config.save()  # Persist startup-critical keys to config file
         config.save_to_db()  # Persist all DB-backed keys to database

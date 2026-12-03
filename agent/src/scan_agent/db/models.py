@@ -203,6 +203,8 @@ class Movie(Base):
     myanimelist_anime_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     jellyfin_id: Mapped[str | None] = mapped_column(String, nullable=True)
     year: Mapped[int | None] = mapped_column(Integer)
+    collection_identifier: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    collection_name: Mapped[str | None] = mapped_column(String, nullable=True)
     runtime_seconds: Mapped[int | None] = mapped_column(Integer)
     path: Mapped[str | None] = mapped_column(String)
     locked_metadata: Mapped[bool] = mapped_column(

@@ -32,6 +32,8 @@ def _build_movie_metadata_defaults() -> dict[str, Any]:
         "rating": "",
         "genre": "",
         "year": 0,
+        "collection_identifier": None,
+        "collection_name": "",
     }
 
 
@@ -166,8 +168,10 @@ def _apply_tmdb_movie_data(
         tmdb_movie, tmdb_id, existing_movie_data, offline
     )
 
-    # Fetch full details for runtime / rating / genre when not already present
-    if "runtime" not in tmdb_movie and not offline:
+    # Fetch full details for runtime / rating / genre / collection when absent
+    if (
+        "runtime" not in tmdb_movie or "belongs_to_collection" not in tmdb_movie
+    ) and not offline:
         full = tmdb_client.get_movie_by_id(tmdb_id)
         if full:
             tmdb_movie = full
@@ -178,3 +182,10 @@ def _apply_tmdb_movie_data(
     movie_metadata["genre"] = (
         ", ".join([genre.get("name", "") for genre in genres]) if genres else ""
     )
+    belongs_to_collection = tmdb_movie.get("belongs_to_collection")
+    if isinstance(belongs_to_collection, dict):
+        movie_metadata["collection_identifier"] = belongs_to_collection.get("id")
+        movie_metadata["collection_name"] = belongs_to_collection.get("name") or ""
+    elif "belongs_to_collection" in tmdb_movie:
+        movie_metadata["collection_identifier"] = None
+        movie_metadata["collection_name"] = ""

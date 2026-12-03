@@ -260,6 +260,8 @@ def _build_movie_dict(movie: Movie) -> dict[str, Any]:
         "rating": movie.rating or "",
         "genre": movie.genre or "",
         "year": movie.year or 0,
+        "collection_identifier": movie.collection_identifier,
+        "collection_name": movie.collection_name or "",
         "watched": watched,
         "last_played_position": last_played_position,
         "last_played_at": last_played_at,

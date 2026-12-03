@@ -3,13 +3,23 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import QPoint, Qt, Signal, Slot
-from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPolygon
+from PySide6.QtCore import QPoint, QRect, Qt, Signal, Slot
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QFont,
+    QIcon,
+    QLinearGradient,
+    QPainter,
+    QPaintEvent,
+    QPolygon,
+)
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
     QMenu,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -24,9 +34,60 @@ from lan_streamer.system.config import config
 from lan_streamer.ui_views.proxy import QPixmap
 
 if TYPE_CHECKING:
+    from PySide6.QtGui import QPixmap as QtGuiPixmap
+
     from lan_streamer.ui_views.controller import Controller
 
 logger = logging.getLogger(__name__)
+
+
+class _BackdropHeroFrame(QFrame):
+    """Hero container that renders a movie backdrop with a dark gradient overlay."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._backdrop_pixmap: QtGuiPixmap | None = None
+        self.setMinimumHeight(360)
+        self.setStyleSheet(
+            "_BackdropHeroFrame { border-radius: 12px; border: 1px solid #1E293B; }"
+        )
+
+    def set_backdrop_pixmap(self, pixmap: QtGuiPixmap | None) -> None:
+        """Assign or clear the backdrop pixmap and trigger a repaint."""
+        self._backdrop_pixmap = pixmap
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        """Paint the scaled backdrop image behind a readable dark gradient."""
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        bounds = self.rect()
+
+        painter.fillRect(bounds, QColor("#0F172A"))
+        if self._backdrop_pixmap is not None and not self._backdrop_pixmap.isNull():
+            scaled_backdrop = self._backdrop_pixmap.scaled(
+                bounds.size(),
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            source_x = max(0, (scaled_backdrop.width() - bounds.width()) // 2)
+            source_y = max(0, (scaled_backdrop.height() - bounds.height()) // 3)
+            source_rect = QRect(source_x, source_y, bounds.width(), bounds.height())
+            painter.drawPixmap(bounds, scaled_backdrop, source_rect)
+
+        vertical_gradient = QLinearGradient(0, 0, 0, bounds.height())
+        vertical_gradient.setColorAt(0.0, QColor(15, 23, 42, 130))
+        vertical_gradient.setColorAt(0.55, QColor(15, 23, 42, 205))
+        vertical_gradient.setColorAt(1.0, QColor(15, 23, 42, 248))
+        painter.fillRect(bounds, vertical_gradient)
+
+        horizontal_gradient = QLinearGradient(0, 0, bounds.width(), 0)
+        horizontal_gradient.setColorAt(0.0, QColor(15, 23, 42, 215))
+        horizontal_gradient.setColorAt(0.6, QColor(15, 23, 42, 110))
+        horizontal_gradient.setColorAt(1.0, QColor(15, 23, 42, 40))
+        painter.fillRect(bounds, horizontal_gradient)
+        painter.end()
+        super().paintEvent(event)
 
 
 class MovieDetailView(QWidget):
@@ -51,27 +112,90 @@ class MovieDetailView(QWidget):
         self._current_movie_db_id: str | None = None
         self._cached_movie_data_copy: dict[str, Any] | None = None
         self._loading_task_name: str | None = None
+        self._collection_cache: dict[int, dict[str, Any]] = {}
 
         self._setup_ui()
         self.controller.movie_selected.connect(self.populate_movie_details)
         self.controller.library_loaded.connect(self.on_library_loaded)
 
     def _setup_ui(self) -> None:
-        main_layout: QVBoxLayout = QVBoxLayout(self)
-        main_layout.setContentsMargins(15, 15, 15, 15)
-        main_layout.setSpacing(15)
+        outer_layout: QVBoxLayout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.setSpacing(0)
 
-        # Header Panel
-        header_layout: QHBoxLayout = QHBoxLayout()
-        header_layout.setSpacing(20)
+        page_scroll = QScrollArea()
+        page_scroll.setWidgetResizable(True)
+        page_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        page_scroll.setStyleSheet("QScrollArea { background: transparent; }")
 
+        page_content = QWidget()
+        main_layout: QVBoxLayout = QVBoxLayout(page_content)
+        main_layout.setContentsMargins(20, 16, 20, 24)
+        main_layout.setSpacing(18)
+
+        self._hero_frame: _BackdropHeroFrame = self._build_hero_banner()
+        main_layout.addWidget(self._hero_frame)
+
+        self._cast_header, self._cast_scroll, self._cast_grid = (
+            self._build_horizontal_strip("Cast & Crew", 205, 12)
+        )
+        main_layout.addWidget(self._cast_header)
+        main_layout.addWidget(self._cast_scroll)
+
+        self._related_header, self._related_scroll, self._related_grid = (
+            self._build_horizontal_strip("More in Library", 245, 14)
+        )
+        main_layout.addWidget(self._related_header)
+        main_layout.addWidget(self._related_scroll)
+
+        main_layout.addStretch()
+        page_scroll.setWidget(page_content)
+        outer_layout.addWidget(page_scroll)
+
+    def _build_horizontal_strip(
+        self, title_text: str, scroll_height: int, card_spacing: int
+    ) -> tuple[QLabel, QScrollArea, QHBoxLayout]:
+        """Build a titled horizontal scroll strip for cast or related movie cards."""
+        section_header = QLabel(title_text)
+        section_header.setFont(QFont("Inter", 15, QFont.Weight.Bold))
+
+        scroll_area = QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        scroll_area.setFixedHeight(scroll_height)
+        scroll_area.setStyleSheet("QScrollArea { background: transparent; }")
+        scroll_content = QWidget()
+        grid_layout = QHBoxLayout(scroll_content)
+        grid_layout.setSpacing(card_spacing)
+        grid_layout.setContentsMargins(0, 0, 0, 4)
+        grid_layout.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        scroll_area.setWidget(scroll_content)
+        return section_header, scroll_area, grid_layout
+
+    def _build_hero_banner(self) -> _BackdropHeroFrame:
+        """Build the full-bleed backdrop hero banner with poster, pills, and actions."""
+        hero_frame = _BackdropHeroFrame()
+        hero_layout: QVBoxLayout = QVBoxLayout(hero_frame)
+        hero_layout.setContentsMargins(20, 16, 20, 20)
+        hero_layout.setSpacing(16)
+
+        top_bar_layout: QHBoxLayout = QHBoxLayout()
         back_button: QPushButton = QPushButton("← Back to Library")
         back_button.clicked.connect(self.back_requested.emit)
-        header_layout.addWidget(back_button, 0, Qt.AlignmentFlag.AlignTop)
+        top_bar_layout.addWidget(back_button)
+        top_bar_layout.addStretch()
 
-        self.poster_label.setFixedSize(180, 260)
+        self._change_artwork_button: QPushButton = QPushButton("Change Artwork…")
+        self._change_artwork_button.clicked.connect(self._open_poster_selector)
+        top_bar_layout.addWidget(self._change_artwork_button)
+        hero_layout.addLayout(top_bar_layout)
+
+        header_layout: QHBoxLayout = QHBoxLayout()
+        header_layout.setSpacing(24)
+
+        self.poster_label.setFixedSize(210, 310)
         self.poster_label.setStyleSheet(
-            "background-color: #222222; border: 1px solid #444444; border-radius: 6px;"
+            "background-color: #1E293B; border: 1px solid #334155; border-radius: 8px;"
         )
         self.poster_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.poster_label.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -79,28 +203,60 @@ class MovieDetailView(QWidget):
             self._on_poster_context_menu
         )
         self.poster_label.setToolTip("Right-click to change poster")
-        header_layout.addWidget(self.poster_label, 0, Qt.AlignmentFlag.AlignTop)
+        header_layout.addWidget(self.poster_label, 0, Qt.AlignmentFlag.AlignBottom)
 
         info_layout: QVBoxLayout = QVBoxLayout()
         info_layout.setSpacing(10)
+        info_layout.addStretch()
 
-        self.title_label.setFont(QFont("Inter", 24, QFont.Weight.Bold))
+        self.title_label.setFont(QFont("Inter", 28, QFont.Weight.Bold))
+        self.title_label.setStyleSheet("color: #F8FAFC; background: transparent;")
         self.title_label.setWordWrap(True)
         info_layout.addWidget(self.title_label)
 
         self.metadata_label.setFont(QFont("Inter", 12))
-        self.metadata_label.setStyleSheet("color: #888888;")
+        self.metadata_label.setStyleSheet("color: #CBD5E1; background: transparent;")
         self.metadata_label.setWordWrap(True)
+        self.metadata_label.setVisible(False)
         info_layout.addWidget(self.metadata_label)
 
+        self._badges_layout: QHBoxLayout = QHBoxLayout()
+        self._badges_layout.setSpacing(8)
+        self._badges_layout.setContentsMargins(0, 0, 0, 2)
+        info_layout.addLayout(self._badges_layout)
+
+        self._director_label: QLabel = QLabel()
+        self._director_label.setFont(QFont("Inter", 12))
+        self._director_label.setStyleSheet("color: #94A3B8; background: transparent;")
+        self._director_label.setVisible(False)
+        info_layout.addWidget(self._director_label)
+
         self.overview_label.setFont(QFont("Inter", 13))
+        self.overview_label.setStyleSheet("color: #E2E8F0; background: transparent;")
         self.overview_label.setWordWrap(True)
         self.overview_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )
         info_layout.addWidget(self.overview_label)
 
-        # Actions Panel
+        self.resume_progress_bar: QProgressBar = QProgressBar()
+        self.resume_progress_bar.setFixedHeight(5)
+        self.resume_progress_bar.setMaximumWidth(380)
+        self.resume_progress_bar.setTextVisible(False)
+        self.resume_progress_bar.setStyleSheet(
+            "QProgressBar { background-color: rgba(148, 163, 184, 0.25); border-radius: 2px; border: none; }"
+            "QProgressBar::chunk { background-color: #38BDF8; border-radius: 2px; }"
+        )
+        self.resume_progress_bar.setVisible(False)
+        info_layout.addWidget(self.resume_progress_bar)
+
+        info_layout.addLayout(self._build_action_buttons())
+        header_layout.addLayout(info_layout, 1)
+        hero_layout.addLayout(header_layout)
+        return hero_frame
+
+    def _build_action_buttons(self) -> QHBoxLayout:
+        """Build the primary action button row for the movie hero."""
         actions_layout = QHBoxLayout()
         actions_layout.setSpacing(10)
 
@@ -130,43 +286,14 @@ class MovieDetailView(QWidget):
         actions_layout.addWidget(self.trailers_button)
 
         actions_layout.addStretch()
-
-        info_layout.addLayout(actions_layout)
-        header_layout.addLayout(info_layout)
-        main_layout.addLayout(header_layout)
-
-        # Horizontal Divider Line
-        divider_line: QFrame = QFrame()
-        divider_line.setFrameShape(QFrame.Shape.HLine)
-        divider_line.setFrameShadow(QFrame.Shadow.Sunken)
-        divider_line.setStyleSheet("border-color: #333333;")
-        main_layout.addWidget(divider_line)
-
-        # Cast section
-        cast_header: QLabel = QLabel("Cast")
-        cast_header.setFont(QFont("Inter", 14, QFont.Weight.Bold))
-        main_layout.addWidget(cast_header)
-
-        self._cast_scroll = QScrollArea()
-        self._cast_scroll.setWidgetResizable(True)
-        self._cast_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self._cast_scroll.setMaximumHeight(220)
-        self._cast_scroll.setStyleSheet("QScrollArea { background: transparent; }")
-        cast_scroll_content = QWidget()
-        self._cast_grid = QHBoxLayout(cast_scroll_content)
-        self._cast_grid.setSpacing(10)
-        self._cast_grid.setAlignment(Qt.AlignmentFlag.AlignLeft)
-        self._cast_scroll.setWidget(cast_scroll_content)
-        main_layout.addWidget(self._cast_scroll)
-
-        # Bottom stretch to keep layout compact at top
-        main_layout.addStretch()
+        return actions_layout
 
     def populate_movie_details(self, movie_name: str) -> None:
         if getattr(self.controller, "is_video_playing", False):
             return
 
         logger.info(f"Populating movie details for: '{movie_name}'")
+        is_switching_movie = self._current_movie_name != movie_name
         self._current_movie_name = movie_name
         self._current_movie_db_id = None
         movie_record: dict[str, Any] = self.controller.cached_library_data.get(
@@ -205,6 +332,15 @@ class MovieDetailView(QWidget):
             metadata_parts.append(genre)
 
         self.metadata_label.setText(" • ".join(metadata_parts))
+        self._populate_badges(movie_record, year, runtime, rating, genre)
+        self._update_resume_progress(movie_record, runtime)
+
+        if is_switching_movie:
+            self._director_label.clear()
+            self._director_label.setVisible(False)
+            self._display_cast_section([])
+        self._apply_backdrop(movie_record.get("backdrop_path"))
+        self._display_related_movies_section(movie_name, movie_record)
 
         poster_path_string: str = movie_record.get("poster_path", "")
         pixmap_assigned: bool = False
@@ -215,8 +351,8 @@ class MovieDetailView(QWidget):
                 if not pixmap_instance.isNull():
                     self.poster_label.setPixmap(
                         pixmap_instance.scaled(
-                            180,
-                            260,
+                            210,
+                            310,
                             Qt.AspectRatioMode.KeepAspectRatio,
                             Qt.TransformationMode.SmoothTransformation,
                         )
@@ -257,15 +393,25 @@ class MovieDetailView(QWidget):
             logger.debug("No running event loop. Loading movie details synchronously.")
             movie_database_identifier = None
             cast_entries: list[dict[str, Any]] = []
+            backdrop_path: str | None = None
+            collection_details: dict[str, Any] | None = None
             try:
                 movie_database_identifier, cast_entries = self._fetch_movie_db_and_cast(
                     movie_name
                 )
+                backdrop_path = self._fetch_movie_backdrop_path(movie_name)
+                collection_details = self._fetch_collection_details(movie_record)
             except Exception:
                 logger.exception(
                     "Error fetching DB identifier and cast for movie '%s'", movie_name
                 )
             self._update_movie_ui(movie_name, movie_database_identifier, cast_entries)
+            if backdrop_path:
+                self._apply_backdrop(backdrop_path)
+            if collection_details:
+                self._display_related_movies_section(
+                    movie_name, movie_record, collection_details
+                )
 
     async def _load_movie_details_async(self, movie_name: str) -> None:
         # Debounce to prevent thread-pool accumulation
@@ -274,15 +420,31 @@ class MovieDetailView(QWidget):
 
         movie_database_identifier: str | None = None
         cast_entries: list[dict[str, Any]] = []
+        backdrop_path: str | None = None
+        collection_details: dict[str, Any] | None = None
+        movie_record = self.controller.cached_library_data.get(movie_name, {})
         try:
             movie_database_identifier, cast_entries = await asyncio.to_thread(
                 self._fetch_movie_db_and_cast, movie_name
+            )
+            backdrop_path = await asyncio.to_thread(
+                self._fetch_movie_backdrop_path, movie_name
+            )
+            collection_details = await asyncio.to_thread(
+                self._fetch_collection_details, movie_record
             )
         except Exception:
             logger.exception(
                 "Error fetching DB identifier and cast for movie '%s'", movie_name
             )
         self._update_movie_ui(movie_name, movie_database_identifier, cast_entries)
+        if movie_name == self._current_movie_name:
+            if backdrop_path:
+                self._apply_backdrop(backdrop_path)
+            if collection_details:
+                self._display_related_movies_section(
+                    movie_name, movie_record, collection_details
+                )
 
     def _update_movie_ui(
         self,
@@ -292,22 +454,43 @@ class MovieDetailView(QWidget):
     ) -> None:
         if getattr(self.controller, "is_video_playing", False):
             return
+        if self._current_movie_name and movie_name != self._current_movie_name:
+            return
         self._current_movie_db_id = movie_database_identifier
+        directors = [
+            str(entry["name"])
+            for entry in cast_entries
+            if entry.get("role") == "director" and entry.get("name")
+        ]
+        if directors:
+            self._director_label.setText(f"Directed by {', '.join(directors[:3])}")
+            self._director_label.setVisible(True)
+        else:
+            self._director_label.setVisible(False)
         self._display_cast_section(cast_entries)
+
+    def _resolve_target_library_name(self, movie_name: str) -> str:
+        """Resolve the owning library name for DB lookups (handles Movie Collections tab)."""
+        if self.controller.current_library_name == "Movie Collections":
+            movie_record = self.controller.cached_library_data.get(movie_name, {})
+            origin_libraries = movie_record.get("_origin_libraries") or []
+            if origin_libraries:
+                return str(origin_libraries[0])
+        return self.controller.current_library_name
 
     def _fetch_movie_db_and_cast(
         self, movie_name: str
     ) -> tuple[str | None, list[dict[str, Any]]]:
-        """Fetch movie DB ID and cast list (to be run in a background thread)."""
+        """Fetch movie DB ID and cast/crew list (to be run in a background thread)."""
         from sqlalchemy.orm import joinedload
 
         from lan_streamer.db.models import MovieLibrary
         from lan_streamer.db.models_cast import MediaCast
 
         movie_database_identifier = None
-        serialized_cast = []
+        serialized_cast: list[dict[str, Any]] = []
         with get_session() as session:
-            current_library_name = self.controller.current_library_name
+            current_library_name = self._resolve_target_library_name(movie_name)
             statement = (
                 select(Movie)
                 .join(Movie.libraries, isouter=True)
@@ -327,16 +510,55 @@ class MovieDetailView(QWidget):
                 )
                 for cast_entry in sorted_cast[:20]:
                     person = cast_entry.person
-                    if person:
-                        serialized_cast.append(
-                            {
-                                "person_id": person.id,
-                                "name": person.name,
-                                "profile_path": person.profile_path,
-                                "character": cast_entry.character,
-                            }
-                        )
+                    if not person:
+                        continue
+                    serialized_cast.append(
+                        {
+                            "person_id": person.id,
+                            "name": person.name,
+                            "profile_path": person.profile_path,
+                            "character": cast_entry.character,
+                            "role": cast_entry.role,
+                        }
+                    )
         return movie_database_identifier, serialized_cast
+
+    def _fetch_movie_backdrop_path(self, movie_name: str) -> str | None:
+        """Fetch the preferred local backdrop image path for a movie."""
+        from sqlalchemy.orm import joinedload
+
+        from lan_streamer.db.models import MovieLibrary
+
+        with get_session() as session:
+            current_library_name = self._resolve_target_library_name(movie_name)
+            statement = (
+                select(Movie)
+                .join(Movie.libraries, isouter=True)
+                .where(
+                    (Movie.library_name == current_library_name)
+                    | (MovieLibrary.library_name == current_library_name),
+                    Movie.name == movie_name,
+                )
+                .options(joinedload(Movie.images))
+            )
+            movie = session.execute(statement).unique().scalars().first()
+            if movie is None:
+                return None
+            backdrop_images = [
+                image
+                for image in movie.images
+                if image.image_type == "backdrop" and image.local_path
+            ]
+            backdrop_images.sort(
+                key=lambda image: (not image.is_selected, image.sort_order or 0)
+            )
+            for backdrop_image in backdrop_images:
+                if (
+                    backdrop_image.local_path
+                    and Path(backdrop_image.local_path).is_file()
+                ):
+                    return backdrop_image.local_path
+        return None
 
     def _on_poster_context_menu(self, position: QPoint) -> None:
         """Show context menu when the user right-clicks the movie poster."""
@@ -375,7 +597,9 @@ class MovieDetailView(QWidget):
         with get_session() as session:
             from lan_streamer.db.models import MovieLibrary
 
-            current_library_name = self.controller.current_library_name
+            current_library_name = self._resolve_target_library_name(
+                self._current_movie_name
+            )
             statement = (
                 select(Movie)
                 .join(Movie.libraries, isouter=True)
@@ -404,6 +628,407 @@ class MovieDetailView(QWidget):
         logger.info("Cast member clicked in movie detail: %s", person_id)
         self.controller.select_cast_member(person_id)
 
+    def _apply_backdrop(self, backdrop_path: str | None) -> None:
+        """Load and apply a backdrop image to the hero banner if available."""
+        if backdrop_path and Path(backdrop_path).is_file():
+            pixmap = QPixmap(backdrop_path)
+            if not pixmap.isNull():
+                self._hero_frame.set_backdrop_pixmap(pixmap)
+                return
+        self._hero_frame.set_backdrop_pixmap(None)
+
+    def _populate_badges(
+        self,
+        movie_record: dict[str, Any],
+        year: int | None,
+        runtime: int | None,
+        rating: str | None,
+        genre: str | None,
+    ) -> None:
+        """Render styled pill badges for year, runtime, rating, quality, and genres."""
+        while self._badges_layout.count():
+            item = self._badges_layout.takeAt(0)
+            if item is not None:
+                widget = item.widget()
+                if widget is not None:
+                    widget.deleteLater()
+
+        badge_texts: list[tuple[str, bool]] = []
+        if year:
+            badge_texts.append((str(year), False))
+        if runtime:
+            hours, minutes = divmod(int(runtime), 60)
+            runtime_text = f"{hours}h {minutes}m" if hours else f"{minutes}m"
+            badge_texts.append((runtime_text, False))
+        if rating:
+            badge_texts.append((f"★ {rating}", True))
+
+        versions = movie_record.get("versions")
+        if isinstance(versions, list) and versions:
+            first_version = versions[0]
+            if isinstance(first_version, dict):
+                resolution = first_version.get("resolution") or ""
+                video_codec = first_version.get("video_codec") or ""
+                quality_text = " ".join(
+                    part for part in (str(resolution), str(video_codec).upper()) if part
+                )
+                if quality_text:
+                    badge_texts.append((quality_text, False))
+
+        if genre:
+            for genre_part in str(genre).split(",")[:3]:
+                cleaned_genre = genre_part.strip()
+                if cleaned_genre:
+                    badge_texts.append((cleaned_genre, False))
+
+        for badge_text, is_accent in badge_texts:
+            pill = QLabel(badge_text)
+            if is_accent:
+                pill.setStyleSheet(
+                    "background-color: rgba(245, 158, 11, 0.18); color: #FBBF24; "
+                    "border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 10px; "
+                    "padding: 3px 10px; font-size: 11px; font-weight: bold;"
+                )
+            else:
+                pill.setStyleSheet(
+                    "background-color: rgba(30, 41, 59, 0.85); color: #E2E8F0; "
+                    "border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 10px; "
+                    "padding: 3px 10px; font-size: 11px;"
+                )
+            self._badges_layout.addWidget(pill)
+        self._badges_layout.addStretch()
+
+    def _update_resume_progress(
+        self, movie_record: dict[str, Any], runtime: int | None
+    ) -> None:
+        """Show resume progress bar and button label when playback position exists."""
+        position_seconds = float(movie_record.get("last_played_position") or 0)
+        if position_seconds <= 0 and self._current_movie_path:
+            get_position = getattr(self.controller, "get_playback_position", None)
+            if callable(get_position):
+                try:
+                    position_seconds = float(
+                        get_position(self._current_movie_path) or 0
+                    )
+                except TypeError, ValueError, RuntimeError:
+                    position_seconds = 0.0
+
+        runtime_seconds = int(runtime) * 60 if runtime else 0
+        if position_seconds > 10 and runtime_seconds > 0:
+            percentage = max(
+                1, min(99, int((position_seconds / runtime_seconds) * 100))
+            )
+            elapsed_minutes = max(1, int(position_seconds // 60))
+            remaining_minutes = max(1, int((runtime_seconds - position_seconds) // 60))
+            self.resume_progress_bar.setValue(percentage)
+            self.resume_progress_bar.setToolTip(
+                f"Watched {elapsed_minutes}m of {runtime_seconds // 60}m"
+            )
+            self.resume_progress_bar.setVisible(True)
+            self.play_button.setText(f"Resume ({remaining_minutes}m left)")
+        elif position_seconds > 10:
+            elapsed_minutes = max(1, int(position_seconds // 60))
+            self.resume_progress_bar.setVisible(False)
+            self.play_button.setText(f"Resume ({elapsed_minutes}m in)")
+        else:
+            self.resume_progress_bar.setVisible(False)
+            self.play_button.setText("Play Movie")
+
+    def _make_related_movie_click_handler(self, related_movie_name: str) -> Any:
+        """Create a click handler that navigates to a related movie."""
+
+        def handler(event: object) -> None:
+            logger.info("Related movie clicked: '%s'", related_movie_name)
+            self.controller.selected_series_name = related_movie_name
+            self.controller.movie_selected.emit(related_movie_name)
+
+        return handler
+
+    def _fetch_collection_details(
+        self, movie_record: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Fetch TMDB collection details (cached) when the movie belongs to a collection."""
+        raw_collection_id = movie_record.get("collection_identifier")
+        if not raw_collection_id:
+            return None
+        try:
+            collection_identifier = int(raw_collection_id)
+        except TypeError, ValueError:
+            return None
+        if collection_identifier <= 0:
+            return None
+        if collection_identifier in self._collection_cache:
+            return self._collection_cache[collection_identifier]
+
+        from lan_streamer.providers.tmdb import tmdb_client
+
+        details = tmdb_client.get_collection_details(collection_identifier)
+        if isinstance(details, dict):
+            self._collection_cache[collection_identifier] = details
+            return details
+        return None
+
+    def _display_related_movies_section(
+        self,
+        current_movie_name: str,
+        current_movie_record: dict[str, Any],
+        collection_details: dict[str, Any] | None = None,
+    ) -> None:
+        """Populate the collection list (if part of a collection) or 'More in Library'."""
+        while self._related_grid.count():
+            item = self._related_grid.takeAt(0)
+            if item is not None:
+                widget = item.widget()
+                if widget is not None:
+                    widget.deleteLater()
+
+        collection_identifier = current_movie_record.get("collection_identifier")
+        collection_name = str(current_movie_record.get("collection_name") or "").strip()
+
+        if collection_identifier or collection_name:
+            if collection_details is None and collection_identifier:
+                try:
+                    cached = self._collection_cache.get(int(collection_identifier))
+                    if cached:
+                        collection_details = cached
+                except TypeError, ValueError:
+                    collection_details = None
+
+            if self._populate_collection_cards(
+                current_movie_name,
+                current_movie_record,
+                collection_identifier,
+                collection_name,
+                collection_details,
+            ):
+                return
+
+        current_genres = {
+            part.strip().lower()
+            for part in str(current_movie_record.get("genre") or "").split(",")
+            if part.strip()
+        }
+
+        candidates: list[tuple[int, str, dict[str, Any]]] = []
+        for (
+            candidate_name,
+            candidate_record,
+        ) in self.controller.cached_library_data.items():
+            if candidate_name == current_movie_name or not isinstance(
+                candidate_record, dict
+            ):
+                continue
+            if "seasons" in candidate_record:
+                continue
+            candidate_genres = {
+                part.strip().lower()
+                for part in str(candidate_record.get("genre") or "").split(",")
+                if part.strip()
+            }
+            overlap_score = len(current_genres & candidate_genres)
+            candidates.append((overlap_score, candidate_name, candidate_record))
+
+        candidates.sort(key=lambda entry: (-entry[0], entry[1].lower()))
+        top_candidates = candidates[:12]
+
+        if not top_candidates:
+            self._related_header.setVisible(False)
+            self._related_scroll.setVisible(False)
+            return
+
+        primary_genre = (
+            str(current_movie_record.get("genre") or "").split(",")[0].strip()
+        )
+        if primary_genre and any(score > 0 for score, _, _ in top_candidates):
+            self._related_header.setText(f"More {primary_genre} in Library")
+        else:
+            self._related_header.setText("More in Library")
+        self._related_header.setVisible(True)
+        self._related_scroll.setVisible(True)
+
+        for _, candidate_name, candidate_record in top_candidates:
+            self._add_related_movie_card(
+                display_title=str(candidate_record.get("tmdb_name") or candidate_name),
+                poster_path=str(candidate_record.get("poster_path") or ""),
+                library_movie_name=candidate_name,
+            )
+
+    def _populate_collection_cards(
+        self,
+        current_movie_name: str,
+        current_movie_record: dict[str, Any],
+        collection_identifier: Any,
+        collection_name: str,
+        collection_details: dict[str, Any] | None,
+    ) -> bool:
+        """Render collection movie cards; returns True if any collection cards were shown."""
+        owned_by_tmdb: dict[str, tuple[str, dict[str, Any]]] = {}
+        owned_collection_matches: list[tuple[int, str, dict[str, Any]]] = []
+
+        for (
+            candidate_name,
+            candidate_record,
+        ) in self.controller.cached_library_data.items():
+            if candidate_name == current_movie_name or not isinstance(
+                candidate_record, dict
+            ):
+                continue
+            if "seasons" in candidate_record:
+                continue
+            candidate_tmdb = str(candidate_record.get("tmdb_identifier") or "").strip()
+            if candidate_tmdb:
+                owned_by_tmdb[candidate_tmdb] = (candidate_name, candidate_record)
+
+            same_identifier = (
+                bool(collection_identifier)
+                and candidate_record.get("collection_identifier")
+                == collection_identifier
+            )
+            same_name = (
+                bool(collection_name)
+                and str(candidate_record.get("collection_name") or "").strip().lower()
+                == collection_name.lower()
+            )
+            if same_identifier or same_name:
+                release_year = int(candidate_record.get("year") or 9999)
+                owned_collection_matches.append(
+                    (release_year, candidate_name, candidate_record)
+                )
+
+        current_tmdb = str(current_movie_record.get("tmdb_identifier") or "").strip()
+        cards_added = 0
+
+        if collection_details and isinstance(collection_details.get("parts"), list):
+            parts = sorted(
+                collection_details["parts"],
+                key=lambda part: str(part.get("release_date") or "9999-99-99"),
+            )
+            for part in parts:
+                part_tmdb = str(part.get("id") or "").strip()
+                if not part_tmdb or part_tmdb == current_tmdb:
+                    continue
+                owned_entry = owned_by_tmdb.get(part_tmdb)
+                if owned_entry is not None:
+                    library_name, library_record = owned_entry
+                    self._add_related_movie_card(
+                        display_title=str(
+                            library_record.get("tmdb_name") or library_name
+                        ),
+                        poster_path=str(library_record.get("poster_path") or ""),
+                        library_movie_name=library_name,
+                    )
+                else:
+                    part_title = str(part.get("title") or "Unknown")
+                    part_year = str(part.get("release_date") or "").split("-")[0]
+                    subtitle = (
+                        f"{part_year} • Not in Library"
+                        if part_year
+                        else "Not in Library"
+                    )
+                    self._add_related_movie_card(
+                        display_title=part_title,
+                        poster_path="",
+                        library_movie_name=None,
+                        subtitle=subtitle,
+                    )
+                cards_added += 1
+        elif owned_collection_matches:
+            owned_collection_matches.sort(
+                key=lambda entry: (entry[0], entry[1].lower())
+            )
+            for _, candidate_name, candidate_record in owned_collection_matches:
+                self._add_related_movie_card(
+                    display_title=str(
+                        candidate_record.get("tmdb_name") or candidate_name
+                    ),
+                    poster_path=str(candidate_record.get("poster_path") or ""),
+                    library_movie_name=candidate_name,
+                )
+                cards_added += 1
+
+        if cards_added == 0:
+            return False
+
+        header_title = str(
+            (collection_details or {}).get("name")
+            or collection_name
+            or "In This Collection"
+        )
+        self._related_header.setText(header_title)
+        self._related_header.setVisible(True)
+        self._related_scroll.setVisible(True)
+        return True
+
+    def _add_related_movie_card(
+        self,
+        display_title: str,
+        poster_path: str,
+        library_movie_name: str | None,
+        subtitle: str | None = None,
+    ) -> None:
+        """Create and append a card to the related/collection horizontal strip."""
+        card = QFrame()
+        card.setFixedSize(128, 224)
+        if library_movie_name is not None:
+            card.setCursor(Qt.CursorShape.PointingHandCursor)
+            card.setStyleSheet(
+                "QFrame { background-color: #1E293B; border-radius: 8px; border: 1px solid #334155; }"
+                "QFrame:hover { border: 1px solid #38BDF8; }"
+            )
+        else:
+            card.setStyleSheet(
+                "QFrame { background-color: #151E2E; border-radius: 8px; border: 1px solid #1E293B; }"
+            )
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(6, 6, 6, 6)
+        card_layout.setSpacing(4)
+
+        poster_label = QLabel()
+        poster_label.setFixedSize(114, 158)
+        poster_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        poster_label.setStyleSheet(
+            "background-color: #0F172A; border-radius: 4px; border: none;"
+        )
+        poster_assigned = False
+        if poster_path and Path(poster_path).is_file():
+            pixmap = QPixmap(poster_path)
+            if not pixmap.isNull():
+                poster_label.setPixmap(
+                    pixmap.scaled(
+                        114,
+                        158,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
+                poster_assigned = True
+        if not poster_assigned:
+            poster_label.setText("🎬")
+        card_layout.addWidget(poster_label)
+
+        title_label = QLabel(display_title)
+        title_label.setWordWrap(True)
+        title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title_color = "#E2E8F0" if library_movie_name is not None else "#94A3B8"
+        title_label.setStyleSheet(
+            f"color: {title_color}; font-size: 11px; font-weight: bold; border: none; background: transparent;"
+        )
+        card_layout.addWidget(title_label)
+
+        if subtitle:
+            subtitle_label = QLabel(subtitle)
+            subtitle_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            subtitle_label.setStyleSheet(
+                "color: #64748B; font-size: 9px; border: none; background: transparent;"
+            )
+            card_layout.addWidget(subtitle_label)
+
+        if library_movie_name is not None:
+            card.mousePressEvent = self._make_related_movie_click_handler(
+                library_movie_name
+            )
+        self._related_grid.addWidget(card)
+
     def _display_cast_section(self, cast_entries: list[dict[str, Any]]) -> None:
         """Populate the cast grid for the current movie."""
         while self._cast_grid.count():
@@ -414,19 +1039,26 @@ class MovieDetailView(QWidget):
                     widget.deleteLater()
 
         if not cast_entries:
+            self._cast_header.setVisible(False)
+            self._cast_scroll.setVisible(False)
             return
+
+        self._cast_header.setVisible(True)
+        self._cast_scroll.setVisible(True)
 
         for cast_entry in cast_entries:
             person_database_identifier = cast_entry["person_id"]
             person_name = cast_entry["name"]
             profile_path = cast_entry["profile_path"]
-            character = cast_entry["character"]
+            character = cast_entry.get("character")
+            role = cast_entry.get("role")
 
             card = QFrame()
             card.setFrameShape(QFrame.Shape.StyledPanel)
-            card.setFixedSize(100, 150)
+            card.setFixedSize(116, 178)
             card.setStyleSheet(
-                "background-color: #16213e; border-radius: 8px; padding: 6px;"
+                "QFrame { background-color: #16213E; border-radius: 8px; padding: 6px; border: 1px solid #1E293B; }"
+                "QFrame:hover { border: 1px solid #38BDF8; }"
             )
 
             card_layout = QVBoxLayout(card)
@@ -434,14 +1066,14 @@ class MovieDetailView(QWidget):
             card_layout.setContentsMargins(4, 4, 4, 4)
 
             photo = QLabel()
-            photo.setFixedSize(60, 60)
+            photo.setFixedSize(72, 72)
             photo.setAlignment(Qt.AlignmentFlag.AlignCenter)
             if profile_path:
                 pixmap = QPixmap(profile_path)
                 if not pixmap.isNull():
                     scaled_pixmap = pixmap.scaled(
-                        60,
-                        60,
+                        72,
+                        72,
                         Qt.AspectRatioMode.KeepAspectRatio,
                         Qt.TransformationMode.SmoothTransformation,
                     )
@@ -450,22 +1082,29 @@ class MovieDetailView(QWidget):
                     photo.setText("🎭")
             else:
                 photo.setText("🎭")
-            photo.setStyleSheet("background-color: #0f3460; border-radius: 4px;")
+            photo.setStyleSheet(
+                "background-color: #0F3460; border-radius: 6px; border: none;"
+            )
             card_layout.addWidget(photo, 0, Qt.AlignmentFlag.AlignCenter)
 
             name_label = QLabel(person_name or "Unknown")
             name_label.setWordWrap(True)
             name_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             name_label.setStyleSheet(
-                "color: #e0e0e0; font-weight: bold; font-size: 10px;"
+                "color: #E2E8F0; font-weight: bold; font-size: 11px; border: none; background: transparent;"
             )
             card_layout.addWidget(name_label)
 
-            if character:
-                character_label = QLabel(character)
+            subtitle = character or (
+                role.capitalize() if role and role != "actor" else ""
+            )
+            if subtitle:
+                character_label = QLabel(subtitle)
                 character_label.setWordWrap(True)
                 character_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                character_label.setStyleSheet("color: #aaa; font-size: 9px;")
+                character_label.setStyleSheet(
+                    "color: #94A3B8; font-size: 10px; border: none; background: transparent;"
+                )
                 card_layout.addWidget(character_label)
 
             card.mousePressEvent = self._make_person_click_handler(
@@ -515,7 +1154,10 @@ class MovieDetailView(QWidget):
     @Slot()
     def on_library_loaded(self) -> None:
         library_config = config.libraries.get(self.controller.current_library_name, {})
-        is_movie = library_config.get("type", "tv") == "movie"
+        is_movie = (
+            library_config.get("type", "tv") == "movie"
+            or self.controller.current_library_name == "Movie Collections"
+        )
         if (
             is_movie
             and self.controller.selected_series_name
@@ -570,3 +1212,5 @@ class MovieDetailView(QWidget):
             self.mark_watched_button.setText("Mark as Unwatched")
         else:
             self.mark_watched_button.setText("Mark as Watched")
+        self.resume_progress_bar.setVisible(False)
+        self.play_button.setText("Play Movie")
