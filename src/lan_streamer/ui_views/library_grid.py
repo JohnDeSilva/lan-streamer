@@ -55,6 +55,11 @@ class LibraryGridView(QWidget):
         self.order_selector: QComboBox = QComboBox()
         self.sort_order_container: QWidget = QWidget()
         self.filter_watched_checkbox: QCheckBox = QCheckBox("Hide Watched")
+        self.group_collections_checkbox: QCheckBox = QCheckBox("Group Collections")
+        self.group_collections_checkbox.setToolTip(
+            "Group movies belonging to the same TMDB or custom collection into a single collection card."
+        )
+        self.group_collections_checkbox.setVisible(False)
         self.cached_icons: dict[str, QIcon] = {}
         self._last_order_mode: str | None = None
         self.scan_progress_bar: LibraryScanProgressBar = LibraryScanProgressBar()
@@ -95,6 +100,7 @@ class LibraryGridView(QWidget):
 
         self.filter_watched_checkbox.setChecked(self.controller.filter_out_watched)
         top_toolbar_layout.addWidget(self.filter_watched_checkbox)
+        top_toolbar_layout.addWidget(self.group_collections_checkbox)
 
         top_toolbar_layout.addStretch()
 
@@ -184,6 +190,9 @@ class LibraryGridView(QWidget):
         self.order_selector.currentTextChanged.connect(self.on_order_changed)
         self.filter_watched_checkbox.toggled.connect(
             self.controller.set_filter_out_watched
+        )
+        self.group_collections_checkbox.toggled.connect(
+            self._on_group_collections_toggled
         )
         self.series_list_widget.itemClicked.connect(self.on_item_clicked)
         self.controller.detail_progress_updated.connect(self._on_detail_progress)
@@ -306,8 +315,6 @@ class LibraryGridView(QWidget):
         self.library_names_list = []
         if config.enable_combined_view:
             self.library_names_list.append("Combined View")
-        if config.enable_collections_tab:
-            self.library_names_list.append("Movie Collections")
         self.library_names_list.extend(tabs_to_display)
 
         for name in self.library_names_list:
@@ -406,6 +413,7 @@ class LibraryGridView(QWidget):
                 self.combined_actions_toolbar_widget.setVisible(True)
             self.sort_order_container.setVisible(False)
             self.filter_watched_checkbox.setVisible(False)
+            self.group_collections_checkbox.setVisible(False)
             self.combined_scroll_area.setVisible(True)
             self.populate_combined_view()
         else:
@@ -417,12 +425,8 @@ class LibraryGridView(QWidget):
             self.sort_order_container.setVisible(True)
             self.filter_watched_checkbox.setVisible(True)
             self.combined_scroll_area.setVisible(False)
-            if library_name == "Movie Collections":
-                self._active_collection_name = None
-                self._active_collection_kind = None
-                self.collections_back_button.setVisible(False)
-                self.controller.load_movie_collections_tab()
-            elif library_name:
+            self._sync_group_collections_checkbox(library_name)
+            if library_name:
                 self._active_collection_name = None
                 self._active_collection_kind = None
                 self.collections_back_button.setVisible(False)
@@ -452,6 +456,7 @@ class LibraryGridView(QWidget):
         if self.controller.current_library_name == "Combined View":
             self.populate_combined_view()
             return
+        self._sync_group_collections_checkbox()
         self._update_order_selector()
         series_entries: list[dict[str, Any]] = self._build_series_entries()
         sorted_entries: list[dict[str, Any]] = self._sort_series_entries(series_entries)
@@ -491,6 +496,110 @@ class LibraryGridView(QWidget):
         else:
             self._last_order_mode = None
         self.order_selector.blockSignals(False)
+
+    def _sync_group_collections_checkbox(self, library_name: str | None = None) -> None:
+        """Show and sync the Group Collections checkbox for movie library tabs only."""
+        target_library = (
+            library_name
+            if library_name is not None
+            else (
+                self.controller.current_tab_name or self.controller.current_library_name
+            )
+        )
+        if not target_library or target_library == "Combined View":
+            self.group_collections_checkbox.setVisible(False)
+            return
+        library_config = config.libraries.get(target_library, {})
+        is_movie_library = library_config.get("type") == "movie"
+        self.group_collections_checkbox.setVisible(is_movie_library)
+        if is_movie_library:
+            self.group_collections_checkbox.blockSignals(True)
+            self.group_collections_checkbox.setChecked(
+                bool(library_config.get("group_collections_inline", False))
+            )
+            self.group_collections_checkbox.blockSignals(False)
+
+    @Slot(bool)
+    def _on_group_collections_toggled(self, checked: bool) -> None:
+        target_library = (
+            self.controller.current_tab_name or self.controller.current_library_name
+        )
+        if not target_library or target_library not in config.libraries:
+            return
+        config.libraries[target_library]["group_collections_inline"] = checked
+        self._active_collection_name = None
+        self._active_collection_kind = None
+        self.collections_back_button.setVisible(False)
+        self.populate_grid()
+
+        async def _persist_in_background() -> None:
+            import asyncio
+
+            loop = asyncio.get_running_loop()
+            await loop.run_in_executor(None, config.save_to_db)
+
+        try:
+            import asyncio
+
+            asyncio.get_running_loop()
+            self.controller.async_task_manager.create_task(
+                _persist_in_background(),
+                name=f"save_group_collections_{target_library}",
+            )
+        except RuntimeError:
+            pass
+
+    def _sync_group_collections_checkbox(self, library_name: str | None = None) -> None:
+        """Show and sync the Group Collections checkbox for movie library tabs only."""
+        target_library = (
+            library_name
+            if library_name is not None
+            else (
+                self.controller.current_tab_name or self.controller.current_library_name
+            )
+        )
+        if not target_library or target_library == "Combined View":
+            self.group_collections_checkbox.setVisible(False)
+            return
+        library_config = config.libraries.get(target_library, {})
+        is_movie_library = library_config.get("type") == "movie"
+        self.group_collections_checkbox.setVisible(is_movie_library)
+        if is_movie_library:
+            self.group_collections_checkbox.blockSignals(True)
+            self.group_collections_checkbox.setChecked(
+                bool(library_config.get("group_collections_inline", False))
+            )
+            self.group_collections_checkbox.blockSignals(False)
+
+    @Slot(bool)
+    def _on_group_collections_toggled(self, checked: bool) -> None:
+        target_library = (
+            self.controller.current_tab_name or self.controller.current_library_name
+        )
+        if not target_library or target_library not in config.libraries:
+            return
+        config.libraries[target_library]["group_collections_inline"] = checked
+        self._active_collection_name = None
+        self._active_collection_kind = None
+        self.collections_back_button.setVisible(False)
+        self.populate_grid()
+
+        async def _persist_in_background() -> None:
+            import asyncio
+
+            loop = asyncio.get_running_loop()
+            await loop.run_in_executor(None, config.save_to_db)
+
+        try:
+            import asyncio
+
+            asyncio.get_running_loop()
+            self.controller.async_task_manager.create_task(
+                _persist_in_background(),
+                name=f"save_group_collections_{target_library}",
+            )
+        except RuntimeError:
+            pass
 
     def _on_collections_back_clicked(self) -> None:
         self._active_collection_name = None
@@ -600,24 +709,42 @@ class LibraryGridView(QWidget):
             )
         return False
 
-    def _build_series_entries(self) -> list[dict[str, Any]]:
-        if (
-            self.controller.current_tab_name == "Movie Collections"
-            and self._active_collection_name is None
-        ):
-            self.collections_back_button.setVisible(False)
-            return self._build_collection_entries()
+    def _is_inline_collections_enabled(self) -> bool:
+        """Return True when the active movie library has inline collection grouping enabled."""
+        library_config = config.libraries.get(self.controller.current_tab_name, {})
+        return library_config.get("type") == "movie" and bool(
+            library_config.get("group_collections_inline", False)
+        )
 
-        if self.controller.current_tab_name == "Movie Collections":
-            self.collections_back_button.setVisible(True)
-        else:
-            self.collections_back_button.setVisible(False)
+    def _movie_belongs_to_any_collection(self, movie_data: dict[str, Any]) -> bool:
+        """Return True if *movie_data* belongs to a TMDB or custom collection."""
+        if str(movie_data.get("collection_name") or "").strip():
+            return True
+        return any(
+            isinstance(entry, dict) and str(entry.get("name") or "").strip()
+            for entry in (movie_data.get("custom_collections") or [])
+        )
+
+    def _build_series_entries(self) -> list[dict[str, Any]]:
+        inline_collections_enabled = self._is_inline_collections_enabled()
+        is_drilled_into_collection = (
+            inline_collections_enabled and self._active_collection_name is not None
+        )
+        self.collections_back_button.setVisible(is_drilled_into_collection)
 
         series_entries: list[dict[str, Any]] = []
+        if inline_collections_enabled and self._active_collection_name is None:
+            series_entries.extend(self._build_collection_entries())
+
         for series_name, series_data in self.controller.cached_library_data.items():
+            if is_drilled_into_collection and not self._movie_matches_active_collection(
+                series_data
+            ):
+                continue
             if (
-                self.controller.current_tab_name == "Movie Collections"
-                and not self._movie_matches_active_collection(series_data)
+                inline_collections_enabled
+                and self._active_collection_name is None
+                and self._movie_belongs_to_any_collection(series_data)
             ):
                 continue
             metrics_dictionary: dict[str, Any] = series_data.get("metrics", {})
@@ -641,7 +768,11 @@ class LibraryGridView(QWidget):
                 continue
 
             first_air_date: str = (
-                str(metadata_dictionary.get("year") or "")
+                str(
+                    metadata_dictionary.get("release_date")
+                    or metadata_dictionary.get("year")
+                    or ""
+                )
                 if is_movie
                 else str(metadata_dictionary.get("first_air_date") or "")
             )
@@ -743,16 +874,8 @@ class LibraryGridView(QWidget):
                 )
             elif is_movie:
                 status_string: str = "Watched" if watched_count > 0 else "Unwatched"
-                collection_name = str(entry_record.get("collection_name") or "").strip()
-                if (
-                    self.controller.current_tab_name == "Movie Collections"
-                    and collection_name
-                ):
-                    display_label = f"{series_title}\n({collection_name})"
-                    tooltip_text = f"{collection_name} • {status_string}"
-                else:
-                    display_label = f"{series_title}\n({status_string})"
-                    tooltip_text = status_string
+                display_label = f"{series_title}\n({status_string})"
+                tooltip_text = status_string
             else:
                 unwatched: int = total_count - watched_count
                 display_label: str = f"{series_title}\n({watched_count}/{total_count})"
