@@ -13,6 +13,7 @@ from lan_streamer.db.queries_collections import (
     create_custom_collection,
     delete_custom_collection,
     get_all_custom_collections,
+    set_custom_collection_poster,
     set_movie_custom_collections,
 )
 from lan_streamer.ui_views import Controller
@@ -63,6 +64,20 @@ def test_custom_collections_crud_and_many_to_many() -> None:
 
     assert delete_custom_collection("4K Reference") is True
     assert delete_custom_collection("NonExistent") is False
+
+
+def test_set_custom_collection_poster(tmp_path: Any) -> None:
+    _clear_collection_tables()
+    created = create_custom_collection("Noir Classics")
+    poster_file = tmp_path / "noir.jpg"
+    poster_file.write_bytes(b"jpg-bytes")
+
+    updated = set_custom_collection_poster("Noir Classics", str(poster_file))
+    assert updated is not None
+    assert updated["id"] == created["id"]
+    assert updated["poster_path"] == str(poster_file)
+
+    assert set_custom_collection_poster("Missing Collection", str(poster_file)) is None
 
 
 def test_collection_manager_dialog_workflow(qtbot: Any) -> None:

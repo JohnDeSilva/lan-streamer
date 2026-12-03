@@ -1609,6 +1609,7 @@ def _movie_to_scanner_dict(movie: Movie) -> dict[str, Any]:
                     {
                         "id": item.collection.id,
                         "name": item.collection.name,
+                        "poster_path": item.collection.poster_path or "",
                         "sort_order": item.sort_order,
                     }
                 )
@@ -3375,6 +3376,38 @@ def delete_custom_collection(connection: Session, collection_id: int) -> bool:
     connection.delete(collection)
     connection.commit()
     return True
+
+
+def set_custom_collection_poster(
+    connection: Session,
+    poster_path: str,
+    collection_id: int | None = None,
+    collection_name: str | None = None,
+) -> dict[str, Any] | None:
+    """Update the ``poster_path`` on a custom collection matched by ID or name."""
+    collection: CustomCollection | None = None
+    if collection_id is not None:
+        collection = connection.get(CustomCollection, collection_id)
+    if collection is None and collection_name:
+        cleaned_name = collection_name.strip()
+        if cleaned_name:
+            collection = connection.scalar(
+                select(CustomCollection).where(
+                    func.lower(CustomCollection.name) == cleaned_name.lower()
+                )
+            )
+    if collection is None:
+        return None
+    collection.poster_path = poster_path.strip() or None
+    connection.commit()
+    connection.refresh(collection)
+    return {
+        "id": collection.id,
+        "name": collection.name,
+        "overview": collection.overview or "",
+        "poster_path": collection.poster_path or "",
+        "created_at": collection.created_at,
+    }
 
 
 def set_movie_custom_collections(
