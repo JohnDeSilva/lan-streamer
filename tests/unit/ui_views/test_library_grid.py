@@ -151,15 +151,6 @@ class TestPopulateLibraries:
         finally:
             config.enable_combined_view = False
 
-    def test_movie_collections_tab_included_when_enabled(self, grid_view) -> None:
-        view, _controller = grid_view
-        config.enable_collections_tab = True
-        try:
-            view.populate_libraries(["MovieLib"])
-            assert "Movie Collections" in view.library_names_list
-        finally:
-            config.enable_collections_tab = False
-
     def test_empty_library_list(self, grid_view) -> None:
         view, _controller = grid_view
         view.populate_libraries([])
@@ -180,54 +171,6 @@ class TestOnLibraryChanged:
             assert view.series_list_widget.isVisible()
             assert view.filter_watched_checkbox.isVisible()
             mock_select.assert_called_once_with("ShowLib")
-
-    def test_movie_collections_tab_loads_collections_only(self, grid_view) -> None:
-        view, controller = grid_view
-        view.show()
-        controller._config.libraries = {
-            "Movies": {"type": "movie", "paths": ["/movies"]},
-            "TV": {"type": "tv", "paths": ["/tv"]},
-        }
-        all_movies = {
-            "Dune (2021)": {
-                "name": "Dune (2021)",
-                "path": "/movies/Dune.mkv",
-                "tmdb_name": "Dune",
-                "year": 2021,
-                "collection_identifier": 726871,
-                "collection_name": "Dune Collection",
-                "_origin_libraries": ["Movies"],
-            },
-            "Standalone (2022)": {
-                "name": "Standalone (2022)",
-                "path": "/movies/Standalone.mkv",
-                "tmdb_name": "Standalone",
-                "year": 2022,
-                "_origin_libraries": ["Movies"],
-            },
-        }
-        with (
-            patch.object(controller._config, "load"),
-            patch.object(
-                controller, "_load_tab_library_data", return_value=all_movies
-            ) as mock_load,
-        ):
-            view.on_library_changed("Movie Collections")
-            mock_load.assert_called_once_with(["Movies"], trigger_remote_sync=True)
-            assert list(controller.cached_library_data.keys()) == ["Dune (2021)"]
-            assert view.series_list_widget.count() == 1
-            assert "Dune Collection" in view.series_list_widget.item(0).text()
-
-            # Drill into the collection card -> shows the movie inside + back button
-            view.on_item_clicked(view.series_list_widget.item(0))
-            assert view.collections_back_button.isVisible()
-            assert view.series_list_widget.count() == 1
-            assert "Dune (2021)" in view.series_list_widget.item(0).text()
-
-            # Click back -> returns to collection cards
-            view.collections_back_button.click()
-            assert not view.collections_back_button.isVisible()
-            assert "Dune Collection" in view.series_list_widget.item(0).text()
 
     def test_combined_view_shows_combined_scroll(self, grid_view) -> None:
         view, controller = grid_view
@@ -885,6 +828,155 @@ class TestScanButtons:
             if "Watch History" in button.text()
         ]
         assert len(watch_history_buttons) == 0
+
+    def test_movie_library_inline_collections_grouping_and_drilldown(
+        self, qtbot: Any
+    ) -> None:
+        """Movie library with group_collections_inline groups collection movies and keeps standalone movies."""
+        controller = Controller()
+        controller.current_tab_name = "Movies"
+        controller.current_library_name = "Movies"
+        controller.cached_library_data = {
+            "Dune (2021)": {
+                "name": "Dune (2021)",
+                "path": "/movies/Dune.mkv",
+                "tmdb_name": "Dune",
+                "year": 2021,
+                "release_date": "2021-09-15",
+                "collection_name": "Dune Collection",
+                "metrics": {
+                    "total_episodes": 1,
+                    "watched_episodes": 1,
+                    "max_date_added": 100,
+                },
+                "watched": True,
+            },
+            "Dune: Part Two (2024)": {
+                "name": "Dune: Part Two (2024)",
+                "path": "/movies/Dune2.mkv",
+                "tmdb_name": "Dune: Part Two",
+                "year": 2024,
+                "release_date": "2024-02-27",
+                "collection_name": "Dune Collection",
+                "metrics": {
+                    "total_episodes": 1,
+                    "watched_episodes": 0,
+                    "max_date_added": 200,
+                },
+                "watched": False,
+            },
+            "Arrival (2016)": {
+                "name": "Arrival (2016)",
+                "path": "/movies/Arrival.mkv",
+                "tmdb_name": "Arrival",
+                "year": 2016,
+                "metrics": {"total_episodes": 1, "watched_episodes": 0},
+                "watched": False,
+            },
+        }
+
+        with patch.dict(
+            config.libraries,
+            {
+                "Movies": {
+                    "type": "movie",
+                    "paths": [],
+                    "group_collections_inline": True,
+                }
+            },
+            clear=False,
+        ):
+            view = LibraryGridView(controller)
+            qtbot.addWidget(view)
+            view.populate_grid()
+
+            titles = [
+                view.series_list_widget.item(index).data(Qt.ItemDataRole.UserRole)
+                for index in range(view.series_list_widget.count())
+            ]
+            assert sorted(titles) == ["Arrival (2016)", "Dune Collection"]
+            assert view.collections_back_button.isHidden()
+
+            # Drill into Dune Collection
+            collection_item = next(
+                view.series_list_widget.item(index)
+                for index in range(view.series_list_widget.count())
+                if view.series_list_widget.item(index).data(Qt.ItemDataRole.UserRole)
+                == "Dune Collection"
+            )
+            view.on_item_clicked(collection_item)
+
+            drilled_titles = [
+                view.series_list_widget.item(index).data(Qt.ItemDataRole.UserRole)
+                for index in range(view.series_list_widget.count())
+            ]
+            assert sorted(drilled_titles) == ["Dune (2021)", "Dune: Part Two (2024)"]
+            assert not view.collections_back_button.isHidden()
+
+            # Sort inside collection grid: Alphabetical, Recently Added, Recently Aired (release date)
+            controller.sort_mode = "Alphabetical"
+            controller.sort_descending = True
+            view.populate_grid()
+            assert [
+                view.series_list_widget.item(index).data(Qt.ItemDataRole.UserRole)
+                for index in range(view.series_list_widget.count())
+            ] == ["Dune: Part Two (2024)", "Dune (2021)"]
+
+            controller.sort_mode = "Recently Added"
+            controller.sort_descending = False
+            view.populate_grid()
+            assert [
+                view.series_list_widget.item(index).data(Qt.ItemDataRole.UserRole)
+                for index in range(view.series_list_widget.count())
+            ] == ["Dune: Part Two (2024)", "Dune (2021)"]
+
+            controller.sort_mode = "Recently Aired"
+            controller.sort_descending = True
+            view.populate_grid()
+            assert [
+                view.series_list_widget.item(index).data(Qt.ItemDataRole.UserRole)
+                for index in range(view.series_list_widget.count())
+            ] == ["Dune (2021)", "Dune: Part Two (2024)"]
+
+            # Back to inline grouped library view
+            view._on_collections_back_clicked()
+            restored_titles = [
+                view.series_list_widget.item(index).data(Qt.ItemDataRole.UserRole)
+                for index in range(view.series_list_widget.count())
+            ]
+            assert sorted(restored_titles) == ["Arrival (2016)", "Dune Collection"]
+            assert view.collections_back_button.isHidden()
+
+            # Group Collections checkbox is visible on Movie tab and toggles inline grouping
+            assert not view.group_collections_checkbox.isHidden()
+            assert view.group_collections_checkbox.isChecked()
+            view.group_collections_checkbox.setChecked(False)
+            assert config.libraries["Movies"]["group_collections_inline"] is False
+            ungrouped_titles = [
+                view.series_list_widget.item(index).data(Qt.ItemDataRole.UserRole)
+                for index in range(view.series_list_widget.count())
+            ]
+            assert sorted(ungrouped_titles) == [
+                "Arrival (2016)",
+                "Dune (2021)",
+                "Dune: Part Two (2024)",
+            ]
+
+            # Hidden on TV tabs and Combined View
+            with patch.dict(
+                config.libraries,
+                {"TV Shows": {"type": "tv", "paths": []}},
+                clear=False,
+            ):
+                with patch.object(controller, "select_library"):
+                    view.on_library_changed("TV Shows")
+                assert view.group_collections_checkbox.isHidden()
+            with (
+                patch.object(view, "populate_combined_view"),
+                patch.object(controller, "check_combined_view_freshness"),
+            ):
+                view.on_library_changed("Combined View")
+                assert view.group_collections_checkbox.isHidden()
 
 
 # ---------------------------------------------------------------------------

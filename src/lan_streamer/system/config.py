@@ -213,7 +213,6 @@ class Config:
         "config_backup_retention": 7,
         "database_backup_retention": 7,
         "enable_combined_view": False,
-        "enable_collections_tab": False,
         "combined_views": [
             {
                 "name": "All Libraries - Next Up - All",
@@ -476,9 +475,6 @@ class Config:
             self.config_backup_retention = config_dict["config_backup_retention"]
             self.database_backup_retention = config_dict["database_backup_retention"]
             self.enable_combined_view = config_dict["enable_combined_view"]
-            self.enable_collections_tab = bool(
-                config_dict.get("enable_collections_tab", False)
-            )
             self.combined_views = config_dict["combined_views"]
             self.preferred_audio_device = config_dict["preferred_audio_device"]
             self.check_for_updates_on_startup = config_dict[
@@ -612,7 +608,6 @@ class Config:
             set_app_config("config_backup_retention", self.config_backup_retention)
             set_app_config("database_backup_retention", self.database_backup_retention)
             set_app_config("enable_combined_view", self.enable_combined_view)
-            set_app_config("enable_collections_tab", self.enable_collections_tab)
             set_app_config("combined_views", self.combined_views)
             set_app_config("preferred_audio_device", self.preferred_audio_device)
             set_app_config(

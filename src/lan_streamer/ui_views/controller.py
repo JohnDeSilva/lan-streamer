@@ -398,42 +398,6 @@ class Controller(QObject):
         self.status_changed.emit("Library loaded successfully.")
         self.library_loaded.emit()
 
-    def load_movie_collections_tab(self, reset_selection: bool = True) -> None:
-        """Load all movies belonging to a TMDB collection across movie libraries."""
-        logger.info("Controller loading Movie Collections tab")
-        self._config.load()
-        self.current_tab_name = "Movie Collections"
-        self.current_library_name = "Movie Collections"
-        self.status_changed.emit("Loading movie collections...")
-
-        movie_library_names = [
-            library_name
-            for library_name, library_info in self._config.libraries.items()
-            if isinstance(library_info, dict) and library_info.get("type") == "movie"
-        ]
-        all_movies_data = (
-            self._load_tab_library_data(movie_library_names, trigger_remote_sync=True)
-            if movie_library_names
-            else {}
-        )
-        self.cached_library_data = {
-            movie_name: movie_data
-            for movie_name, movie_data in all_movies_data.items()
-            if isinstance(movie_data, dict)
-            and (
-                movie_data.get("collection_identifier")
-                or str(movie_data.get("collection_name") or "").strip()
-                or bool(movie_data.get("custom_collections"))
-            )
-        }
-        self._cache_series_metrics()
-
-        if reset_selection:
-            self.selected_series_name = ""
-
-        self.status_changed.emit("Movie collections loaded successfully.")
-        self.library_loaded.emit()
-
     def _resolve_movie_collection_targets(
         self, movie_name: str
     ) -> tuple[str, list[str], dict[str, Any]]:
@@ -447,13 +411,7 @@ class Controller(QObject):
             else None
         ) or []
         owning_library = (
-            str(origin_libraries[0])
-            if origin_libraries
-            else (
-                self.current_library_name
-                if self.current_library_name != "Movie Collections"
-                else ""
-            )
+            str(origin_libraries[0]) if origin_libraries else self.current_library_name
         )
         agent_urls: list[str] = []
         library_config = self._config.libraries.get(owning_library, {})
@@ -571,10 +529,7 @@ class Controller(QObject):
                 )
                 if isinstance(remote_entry, dict):
                     remote_entry["custom_collections"] = list(updated_collections)
-            if self.current_tab_name == "Movie Collections":
-                self.load_movie_collections_tab(reset_selection=False)
-            else:
-                self.library_loaded.emit()
+            self.library_loaded.emit()
             on_saved(updated_collections)
 
         self._run_collection_task(_save, _after_save, on_error, "save_collections")
@@ -651,10 +606,7 @@ class Controller(QObject):
                             if str(entry.get("name") or "").strip().lower()
                             != collection_name.strip().lower()
                         ]
-            if self.current_tab_name == "Movie Collections":
-                self.load_movie_collections_tab(reset_selection=False)
-            else:
-                self.library_loaded.emit()
+            self.library_loaded.emit()
             if callable(on_deleted):
                 on_deleted(deleted)
 
