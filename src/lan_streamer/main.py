@@ -559,6 +559,25 @@ def _wire_season_and_cast_signals(
 
         logger.info("Filmography item clicked: type=%s, id=%s", media_type, media_id)
         try:
+            if media_id.startswith("remote:"):
+                _, remote_library_name, remote_media_title = media_id.split(":", 2)
+                remote_cache = controller._remote_library_memory_cache.get(
+                    remote_library_name, {}
+                )
+                if remote_media_title in remote_cache:
+                    controller.current_library_name = remote_library_name
+                    controller.current_tab_name = remote_library_name
+                    controller.cached_library_data = dict(remote_cache)
+                if remote_media_title in controller.cached_library_data:
+                    controller.selected_series_name = remote_media_title
+                    if media_type == "series":
+                        series_detail_view.populate_series_details(remote_media_title)
+                        stacked_layout.setCurrentIndex(1)
+                    else:
+                        movie_detail_view.populate_movie_details(remote_media_title)
+                        stacked_layout.setCurrentIndex(2)
+                return
+
             with db.get_session() as session:
                 if media_type == "series":
                     series_statement = (

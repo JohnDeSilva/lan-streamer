@@ -103,6 +103,13 @@ class MediaCast(Base):
         nullable=True,
         index=True,
     )
+    library_name: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, index=True
+    )
+    media_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    media_title: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    media_tmdb_identifier: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    poster_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
     role: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     character: Mapped[str | None] = mapped_column(String(255), nullable=True)
     job: Mapped[str | None] = mapped_column(String(255), nullable=True)

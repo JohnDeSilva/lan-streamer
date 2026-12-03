@@ -309,6 +309,32 @@ class SeriesDetailView(QWidget):
                                 "character": cast_entry.character,
                             }
                         )
+        if not serialized_cast:
+            series_record = self.controller.cached_library_data.get(series_name, {})
+            series_metadata = (
+                series_record.get("metadata", {})
+                if isinstance(series_record.get("metadata"), dict)
+                else {}
+            )
+            tmdb_identifier = str(
+                series_metadata.get("tmdb_identifier")
+                or series_record.get("tmdb_identifier")
+                or ""
+            ).strip()
+            if tmdb_identifier:
+                from lan_streamer.services.metadata_cast import fetch_tmdb_cast_entries
+
+                serialized_cast = fetch_tmdb_cast_entries(
+                    tmdb_identifier,
+                    media_type="tv",
+                    media_title=series_name,
+                    library_name=self.controller.current_library_name,
+                    poster_path=str(
+                        series_metadata.get("poster_path")
+                        or series_record.get("poster_path")
+                        or ""
+                    ),
+                )
         return series_database_identifier, serialized_cast
 
     def _make_person_click_handler(self, person_id: str) -> Any:
@@ -357,7 +383,7 @@ class SeriesDetailView(QWidget):
             photo = QLabel()
             photo.setFixedSize(60, 60)
             photo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            if profile_path:
+            if profile_path and Path(profile_path).is_file():
                 pixmap = QPixmap(profile_path)
                 if not pixmap.isNull():
                     scaled_pixmap = pixmap.scaled(
@@ -389,10 +415,11 @@ class SeriesDetailView(QWidget):
                 character_label.setStyleSheet("color: #aaa; font-size: 9px;")
                 card_layout.addWidget(character_label)
 
-            card.mousePressEvent = self._make_person_click_handler(
-                person_database_identifier
-            )
-            card.setCursor(Qt.CursorShape.PointingHandCursor)
+            if person_database_identifier:
+                card.mousePressEvent = self._make_person_click_handler(
+                    person_database_identifier
+                )
+                card.setCursor(Qt.CursorShape.PointingHandCursor)
             self._cast_grid.addWidget(card)
 
     @Slot()

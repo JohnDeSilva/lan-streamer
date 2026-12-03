@@ -192,3 +192,67 @@ def test_series_detail_cast_via_junction_library(qtbot: Any) -> None:
 
     assert view._cast_grid.count() > 0
     assert view._lookup_series_id() == series.id
+
+
+def test_series_detail_fetches_tmdb_cast_and_caches_profiles_for_remote_series(
+    qtbot, tmp_path
+) -> None:
+    """Remote/uncached TV series fetch TMDB credits, cache profile posters, and render Cast & Crew."""
+    controller = Controller()
+    controller.current_library_name = "Remote TV"
+    controller.cached_library_data = {
+        "Severance": {
+            "metadata": {
+                "name": "Severance",
+                "tmdb_identifier": "95396",
+                "overview": "Mark leads a team of office workers.",
+            },
+            "seasons": {},
+        }
+    }
+
+    cached_profile_file = tmp_path / "tmdb_person_36801.jpg"
+    cached_profile_file.write_bytes(b"fake-image")
+
+    mock_credits = {
+        "crew": [
+            {
+                "id": 7399,
+                "name": "Ben Stiller",
+                "job": "Executive Producer",
+                "profile_path": "/bs.jpg",
+            }
+        ],
+        "cast": [
+            {
+                "id": 36801,
+                "name": "Adam Scott",
+                "character": "Mark Scout",
+                "order": 0,
+                "profile_path": "/as.jpg",
+            }
+        ],
+    }
+
+    view = SeriesDetailView(controller)
+    qtbot.addWidget(view)
+
+    with (
+        patch(
+            "lan_streamer.services.metadata_cast.tmdb_client.is_configured",
+            return_value=True,
+        ),
+        patch(
+            "lan_streamer.services.metadata_cast.tmdb_client.get_series_credits",
+            return_value=mock_credits,
+        ) as mock_get_credits,
+        patch(
+            "lan_streamer.services.metadata_cast.tmdb_client.download_and_cache_profile",
+            return_value=str(cached_profile_file),
+        ) as mock_cache_profile,
+    ):
+        view.populate_series_details("Severance")
+
+    mock_get_credits.assert_called_once_with(95396)
+    assert mock_cache_profile.call_count == 2
+    assert view._cast_grid.count() == 2
