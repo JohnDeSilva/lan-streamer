@@ -279,6 +279,18 @@ def _build_movie_dict(movie: Movie) -> dict[str, Any]:
         "year": movie.year or 0,
         "collection_identifier": movie.collection_identifier,
         "collection_name": movie.collection_name or "",
+        "imdb_identifier": movie.imdb_identifier or "",
+        "origin_country": movie.origin_country or "",
+        "status": movie.status or "",
+        "budget": movie.budget or 0,
+        "revenue": movie.revenue or 0,
+        "content_rating": movie.content_rating or "",
+        "recommendations": json.loads(movie.recommendations_json)
+        if movie.recommendations_json
+        else [],
+        "similar_movies": json.loads(movie.similar_movies_json)
+        if movie.similar_movies_json
+        else [],
         "custom_collections": custom_collections,
         "watched": watched,
         "last_played_position": last_played_position,

@@ -39,6 +39,8 @@ def test_agent_custom_collections_crud_and_library_serialization(
             library_id=lib.id,
             folder_name="Dune (2021)",
             name="Dune",
+            rating="7.8",
+            genre="Science Fiction, Adventure",
             path="/media/movies/Dune (2021)/Dune.mkv",
         )
         session.add(movie)
@@ -75,9 +77,92 @@ def test_agent_custom_collections_crud_and_library_serialization(
         assert {
             entry["name"] for entry in loaded["Dune (2021)"]["custom_collections"]
         } == {"Sci-Fi Picks", "4K Showcase"}
+        assert loaded["Dune (2021)"]["genre"] == "Science Fiction, Adventure"
+        assert loaded["Dune (2021)"]["rating"] == "7.8"
 
     delete_resp = client.delete(f"/api/v1/collections/{collection_id}")
     assert delete_resp.status_code == 200
 
     missing_delete = client.delete("/api/v1/collections/999999")
     assert missing_delete.status_code == 404
+
+
+def test_agent_movie_extended_tmdb_fields_persistence_and_load(tmp_path):
+    """Agent repository persists and loads extended TMDB movie fields."""
+    from scan_agent.db.models import Base, Movie
+    from scan_agent.db.repository import load_library_dict, upsert_library
+
+    database_path = tmp_path / "agent_extended_movie_fields.db"
+    engine = create_engine(f"sqlite:///{database_path}")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as session:
+        scan_payload = {
+            "Arrival (2016)": {
+                "path": "/media/movies/Arrival (2016)/Arrival.mkv",
+                "versions": [{"path": "/media/movies/Arrival (2016)/Arrival.mkv"}],
+                "name": "Arrival",
+                "year": 2016,
+                "tmdb_identifier": "329865",
+                "genre": "Drama, Science Fiction",
+                "rating": "7.6",
+                "imdb_identifier": "tt2543164",
+                "origin_country": "US, CA",
+                "status": "Released",
+                "budget": 47000000,
+                "revenue": 203388186,
+                "content_rating": "PG-13",
+                "recommendations": [
+                    {
+                        "id": 335984,
+                        "title": "Blade Runner 2049",
+                        "release_date": "2017-10-04",
+                        "poster_path": "/poster.jpg",
+                        "vote_average": 7.6,
+                    }
+                ],
+                "similar_movies": [
+                    {
+                        "id": 157336,
+                        "title": "Interstellar",
+                        "release_date": "2014-11-05",
+                        "poster_path": "/interstellar.jpg",
+                        "vote_average": 8.4,
+                    }
+                ],
+            }
+        }
+        upsert_library(
+            session,
+            {
+                "name": "Movies",
+                "media_type": "movie",
+                "root_path": "/media/movies",
+                "items": scan_payload,
+            },
+        )
+        session.commit()
+
+    with Session(engine) as session:
+        stored_movie = (
+            session.query(Movie).filter_by(folder_name="Arrival (2016)").one()
+        )
+        assert stored_movie.imdb_identifier == "tt2543164"
+        assert stored_movie.origin_country == "US, CA"
+        assert stored_movie.status == "Released"
+        assert stored_movie.budget == 47000000
+        assert stored_movie.revenue == 203388186
+        assert stored_movie.content_rating == "PG-13"
+
+        loaded = load_library_dict(session, "Movies")
+        movie_entry = loaded["Arrival (2016)"]
+        assert movie_entry["imdb_identifier"] == "tt2543164"
+        assert movie_entry["origin_country"] == "US, CA"
+        assert movie_entry["status"] == "Released"
+        assert movie_entry["budget"] == 47000000
+        assert movie_entry["revenue"] == 203388186
+        assert movie_entry["content_rating"] == "PG-13"
+        assert len(movie_entry["recommendations"]) == 1
+        assert movie_entry["recommendations"][0]["title"] == "Blade Runner 2049"
+        assert len(movie_entry["similar_movies"]) == 1
+        assert movie_entry["similar_movies"][0]["title"] == "Interstellar"

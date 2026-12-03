@@ -545,6 +545,16 @@ def _build_movie_data(
         "rating": movie_metadata["rating"],
         "genre": movie_metadata["genre"],
         "year": movie_metadata["year"],
+        "collection_identifier": movie_metadata.get("collection_identifier"),
+        "collection_name": movie_metadata.get("collection_name", ""),
+        "imdb_identifier": movie_metadata.get("imdb_identifier", ""),
+        "origin_country": movie_metadata.get("origin_country", ""),
+        "status": movie_metadata.get("status", ""),
+        "budget": movie_metadata.get("budget", 0),
+        "revenue": movie_metadata.get("revenue", 0),
+        "content_rating": movie_metadata.get("content_rating", ""),
+        "recommendations": movie_metadata.get("recommendations", []),
+        "similar_movies": movie_metadata.get("similar_movies", []),
         "watched": existing_movie_data.get("watched", False)
         if existing_movie_data
         else False,

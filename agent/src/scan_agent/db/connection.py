@@ -156,6 +156,34 @@ def _migrate_columns_if_missing(engine: Engine) -> None:
                     "ALTER TABLE movies ADD COLUMN collection_name VARCHAR"
                 )
                 logger.info("Migrated movies table: added collection_name column")
+            if existing_movies_columns and "rating" not in existing_movies_columns:
+                connection_instance.exec_driver_sql(
+                    "ALTER TABLE movies ADD COLUMN rating VARCHAR"
+                )
+                logger.info("Migrated movies table: added rating column")
+            if existing_movies_columns and "genre" not in existing_movies_columns:
+                connection_instance.exec_driver_sql(
+                    "ALTER TABLE movies ADD COLUMN genre VARCHAR"
+                )
+                logger.info("Migrated movies table: added genre column")
+            for column_name, column_type in (
+                ("imdb_identifier", "VARCHAR"),
+                ("origin_country", "VARCHAR"),
+                ("status", "VARCHAR"),
+                ("budget", "INTEGER"),
+                ("revenue", "INTEGER"),
+                ("content_rating", "VARCHAR"),
+                ("recommendations_json", "VARCHAR"),
+                ("similar_movies_json", "VARCHAR"),
+            ):
+                if (
+                    existing_movies_columns
+                    and column_name not in existing_movies_columns
+                ):
+                    connection_instance.exec_driver_sql(
+                        f"ALTER TABLE movies ADD COLUMN {column_name} {column_type}"
+                    )
+                    logger.info("Migrated movies table: added %s column", column_name)
             if existing_movies_columns:
                 connection_instance.exec_driver_sql(
                     "UPDATE movies "

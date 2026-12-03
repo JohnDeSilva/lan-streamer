@@ -580,10 +580,36 @@ def _apply_movie_fields(
     if movie_data.get("jellyfin_id") is not None:
         movie.jellyfin_id = str(movie_data.get("jellyfin_id"))
     movie.year = movie_data.get("year")
+    if "rating" in movie_data:
+        movie.rating = str(movie_data.get("rating") or "") or None
+    if "genre" in movie_data:
+        movie.genre = str(movie_data.get("genre") or "") or None
     if "collection_identifier" in movie_data:
         movie.collection_identifier = movie_data.get("collection_identifier")
     if "collection_name" in movie_data:
         movie.collection_name = movie_data.get("collection_name") or None
+    for string_field in (
+        "imdb_identifier",
+        "origin_country",
+        "status",
+        "content_rating",
+    ):
+        if string_field in movie_data:
+            setattr(
+                movie, string_field, str(movie_data.get(string_field) or "") or None
+            )
+    if "budget" in movie_data:
+        movie.budget = int(movie_data.get("budget") or 0)
+    if "revenue" in movie_data:
+        movie.revenue = int(movie_data.get("revenue") or 0)
+    if "recommendations" in movie_data and isinstance(
+        movie_data["recommendations"], list
+    ):
+        movie.recommendations_json = json.dumps(movie_data["recommendations"])
+    if "similar_movies" in movie_data and isinstance(
+        movie_data["similar_movies"], list
+    ):
+        movie.similar_movies_json = json.dumps(movie_data["similar_movies"])
     movie.runtime_seconds = movie_data.get("runtime") or movie_data.get("file_runtime")
     movie_path = movie_data.get("path")
     movie.path = movie_path
@@ -1600,11 +1626,23 @@ def _movie_to_scanner_dict(movie: Movie) -> dict[str, Any]:
         "myanimelist_anime_id": movie.myanimelist_anime_id,
         "runtime": movie.runtime_seconds,
         "file_runtime": movie.runtime_seconds,
-        "rating": None,
-        "genre": None,
+        "rating": movie.rating or "",
+        "genre": movie.genre or "",
         "year": movie.year,
         "collection_identifier": movie.collection_identifier,
         "collection_name": movie.collection_name or "",
+        "imdb_identifier": movie.imdb_identifier or "",
+        "origin_country": movie.origin_country or "",
+        "status": movie.status or "",
+        "budget": movie.budget or 0,
+        "revenue": movie.revenue or 0,
+        "content_rating": movie.content_rating or "",
+        "recommendations": json.loads(movie.recommendations_json)
+        if movie.recommendations_json
+        else [],
+        "similar_movies": json.loads(movie.similar_movies_json)
+        if movie.similar_movies_json
+        else [],
         "custom_collections": custom_collections,
         "watched": movie.watched,
         "last_played_position": movie.resume_position_seconds,

@@ -617,6 +617,97 @@ class TestPopulateMovieCollectionMetadata:
         mock_get_movie.assert_called_once_with("120")
         assert metadata["collection_identifier"] == 119
         assert metadata["collection_name"] == "The Lord of the Rings Collection"
+        assert metadata["genre"] == "Adventure"
+        assert metadata["rating"] == "8.4"
+
+    def test_apply_tmdb_movie_data_extracts_extended_fields(self) -> None:
+        """Extended TMDB movie fields including US content rating, budget/revenue, and related movies are extracted."""
+        from lan_streamer.services.metadata_movie import (
+            _apply_tmdb_movie_data,
+            _build_movie_metadata_defaults,
+        )
+
+        metadata = _build_movie_metadata_defaults()
+        stub_tmdb_movie = {"id": 329865, "title": "Arrival"}
+        full_tmdb_movie = {
+            "id": 329865,
+            "title": "Arrival",
+            "overview": "A linguist works with the military to communicate with alien lifeforms.",
+            "release_date": "2016-11-10",
+            "runtime": 116,
+            "vote_average": 7.6,
+            "genres": [
+                {"id": 18, "name": "Drama"},
+                {"id": 878, "name": "Science Fiction"},
+            ],
+            "imdb_id": "tt2543164",
+            "origin_country": ["US", "CA"],
+            "status": "Released",
+            "budget": 47000000,
+            "revenue": 203388186,
+            "release_dates": {
+                "results": [
+                    {
+                        "iso_3166_1": "GB",
+                        "release_dates": [{"certification": "12A", "type": 3}],
+                    },
+                    {
+                        "iso_3166_1": "US",
+                        "release_dates": [{"certification": "PG-13", "type": 3}],
+                    },
+                ]
+            },
+            "recommendations": {
+                "results": [
+                    {
+                        "id": 335984,
+                        "title": "Blade Runner 2049",
+                        "release_date": "2017-10-04",
+                        "poster_path": "/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg",
+                        "vote_average": 7.56,
+                    }
+                ]
+            },
+            "similar": {
+                "results": [
+                    {
+                        "id": 157336,
+                        "title": "Interstellar",
+                        "release_date": "2014-11-05",
+                        "poster_path": "/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg",
+                        "vote_average": 8.44,
+                    }
+                ]
+            },
+        }
+
+        with (
+            patch(
+                "lan_streamer.services.metadata_movie._resolve_movie_poster",
+                return_value="",
+            ),
+            patch(
+                "lan_streamer.services.metadata_movie.tmdb_client.get_movie_by_id",
+                return_value=full_tmdb_movie,
+            ) as mock_get_movie,
+        ):
+            _apply_tmdb_movie_data(
+                metadata, stub_tmdb_movie, existing_movie_data=None, offline=False
+            )
+
+        mock_get_movie.assert_called_once_with("329865")
+        assert metadata["imdb_identifier"] == "tt2543164"
+        assert metadata["origin_country"] == "US, CA"
+        assert metadata["status"] == "Released"
+        assert metadata["budget"] == 47000000
+        assert metadata["revenue"] == 203388186
+        assert metadata["content_rating"] == "PG-13"
+        assert len(metadata["recommendations"]) == 1
+        assert metadata["recommendations"][0]["id"] == 335984
+        assert metadata["recommendations"][0]["title"] == "Blade Runner 2049"
+        assert len(metadata["similar_movies"]) == 1
+        assert metadata["similar_movies"][0]["id"] == 157336
+        assert metadata["similar_movies"][0]["title"] == "Interstellar"
 
 
 # ---------------------------------------------------------------------------
