@@ -211,6 +211,8 @@ def _apply_episode_fields(
         episode.myanimelist_episode_number = episode_data.get(
             "myanimelist_episode_number"
         )
+    if episode_data.get("jellyfin_id") is not None:
+        episode.jellyfin_id = str(episode_data.get("jellyfin_id"))
 
     if "watched" in episode_data:
         new_watched = bool(episode_data.get("watched"))
@@ -573,6 +575,8 @@ def _apply_movie_fields(
     movie.tmdb_identifier = movie_data.get("tmdb_identifier")
     if movie_data.get("myanimelist_anime_id") is not None:
         movie.myanimelist_anime_id = movie_data.get("myanimelist_anime_id")
+    if movie_data.get("jellyfin_id") is not None:
+        movie.jellyfin_id = str(movie_data.get("jellyfin_id"))
     movie.year = movie_data.get("year")
     movie.runtime_seconds = movie_data.get("runtime") or movie_data.get("file_runtime")
     movie_path = movie_data.get("path")
@@ -1375,7 +1379,7 @@ def _episode_to_scanner_dict(episode: Episode) -> dict[str, Any]:
         "overview": episode.overview,
         "path": primary_path,
         "episode_number": episode.episode_number,
-        "jellyfin_id": None,
+        "jellyfin_id": episode.jellyfin_id,
         "tmdb_episode_identifier": episode.tmdb_episode_identifier,
         "tmdb_name": episode.name,
         "tmdb_number": episode.tmdb_number,
@@ -1556,7 +1560,7 @@ def _movie_to_scanner_dict(movie: Movie) -> dict[str, Any]:
         "id": movie.id,
         "name": movie.name or movie.folder_name,
         "path": movie.path or (versions[0]["path"] if versions else None),
-        "jellyfin_id": None,
+        "jellyfin_id": movie.jellyfin_id,
         "tmdb_identifier": movie.tmdb_identifier,
         "poster_path": movie.poster_path,
         "overview": movie.overview,
@@ -2016,7 +2020,71 @@ def record_watch_event(
     )
     if mal_updates:
         result_dictionary["mal_updates"] = mal_updates
+    jellyfin_updates = _collect_jellyfin_watch_updates(
+        target_episode=target_episode,
+        target_movie=target_movie,
+        affected_episodes=affected_episodes,
+        event=event,
+        watched=watched,
+    )
+    if jellyfin_updates:
+        result_dictionary["jellyfin_updates"] = jellyfin_updates
     return result_dictionary
+
+
+def _collect_jellyfin_watch_updates(
+    target_episode: Episode | None = None,
+    target_movie: Movie | None = None,
+    affected_episodes: list[Episode] | None = None,
+    event: str = "complete",
+    watched: bool | None = None,
+) -> list[dict[str, Any]]:
+    """Collect Jellyfin watched/unwatched updates for a watch event."""
+    if watched is None and event not in ("complete", "unwatched"):
+        return []
+
+    updates: list[dict[str, Any]] = []
+    if target_movie is not None:
+        updates.append(
+            {
+                "media_type": "movie",
+                "media_id": target_movie.id,
+                "jellyfin_id": target_movie.jellyfin_id,
+                "path": target_movie.path,
+                "tmdb_episode_identifier": target_movie.tmdb_identifier,
+                "movie_name": target_movie.name,
+                "watched": bool(target_movie.watched),
+            }
+        )
+
+    episodes_to_sync: list[Episode] = []
+    if affected_episodes:
+        episodes_to_sync.extend(affected_episodes)
+    elif target_episode is not None:
+        episodes_to_sync.append(target_episode)
+
+    for episode in episodes_to_sync:
+        series_name = (
+            episode.season.series.name
+            if episode.season is not None and episode.season.series is not None
+            else None
+        )
+        updates.append(
+            {
+                "media_type": "episode",
+                "media_id": episode.id,
+                "jellyfin_id": episode.jellyfin_id,
+                "path": episode.path,
+                "tmdb_episode_identifier": episode.tmdb_episode_identifier,
+                "series_name": series_name,
+                "episode_name": episode.name,
+                "watched": bool(episode.watched),
+            }
+        )
+
+    if updates:
+        logger.info("Collected %d Jellyfin watch update(s)", len(updates))
+    return updates
 
 
 def _collect_mal_watch_updates(

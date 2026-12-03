@@ -155,6 +155,7 @@ class Episode(Base):
     myanimelist_episode_number: Mapped[int | None] = mapped_column(
         Integer, nullable=True
     )
+    jellyfin_id: Mapped[str | None] = mapped_column(String, nullable=True)
     name: Mapped[str | None] = mapped_column(String)
     overview: Mapped[str | None] = mapped_column(String)
     path: Mapped[str | None] = mapped_column(String)
@@ -200,6 +201,7 @@ class Movie(Base):
     backdrop_path: Mapped[str | None] = mapped_column(String)
     tmdb_identifier: Mapped[str | None] = mapped_column(String)
     myanimelist_anime_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    jellyfin_id: Mapped[str | None] = mapped_column(String, nullable=True)
     year: Mapped[int | None] = mapped_column(Integer)
     runtime_seconds: Mapped[int | None] = mapped_column(Integer)
     path: Mapped[str | None] = mapped_column(String)
