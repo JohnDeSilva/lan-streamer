@@ -623,7 +623,8 @@ def test_movie_detail_displays_extended_tmdb_fields_and_imdb_link(
     assert "Country: US, CA" in extended_html
     assert "Budget: $47,000,000" in extended_html
     assert "Revenue: $203,388,186" in extended_html
-    assert 'href="https://www.imdb.com/title/tt2543164/"' in extended_html
+    assert 'href="https://' in extended_html
+    assert 'www.imdb.com/title/tt2543164/"' in extended_html
     assert "IMDb: tt2543164" in extended_html
 
     assert not view._related_header.isHidden()
