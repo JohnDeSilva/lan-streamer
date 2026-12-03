@@ -659,6 +659,15 @@ def test_movie_details_dialog_refresh(mock_opt_controller, qtbot):
 def test_movie_details_dialog_collections_fields_and_save(
     mock_opt_controller, qtbot
 ) -> None:
+    # 1. When no custom collections exist, the display field is hidden
+    mock_opt_controller.cached_library_data["Test Movie"]["custom_collections"] = []
+    empty_dialog = MovieDetailsDialog(
+        "Test Movie", "/media/movies/Test Movie.mkv", mock_opt_controller
+    )
+    qtbot.addWidget(empty_dialog)
+    assert empty_dialog.custom_collections_edit.isHidden()
+
+    # 2. When custom collections exist, display is read-only and visible
     mock_opt_controller.cached_library_data["Test Movie"]["collection_name"] = (
         "Dune Collection"
     )
@@ -673,9 +682,11 @@ def test_movie_details_dialog_collections_fields_and_save(
 
     assert dialog.tmdb_collection_edit.isReadOnly()
     assert dialog.tmdb_collection_edit.text() == "Dune Collection"
+    assert dialog.custom_collections_edit.isReadOnly()
+    assert not dialog.custom_collections_edit.isHidden()
     assert dialog.custom_collections_edit.text() == "4K Favorites"
 
-    dialog.custom_collections_edit.setText("4K Favorites, Sci-Fi Picks")
+    # Saving MovieDetailsDialog does not mutate custom collections directly
     with (
         patch.object(mock_opt_controller, "update_movie_metadata"),
         patch.object(
@@ -683,12 +694,7 @@ def test_movie_details_dialog_collections_fields_and_save(
         ) as mock_save_collections,
     ):
         dialog._on_save_clicked()
-        mock_save_collections.assert_called_once()
-        assert mock_save_collections.call_args.args[0] == "Test Movie"
-        assert mock_save_collections.call_args.args[1] == [
-            "4K Favorites",
-            "Sci-Fi Picks",
-        ]
+        mock_save_collections.assert_not_called()
 
 
 def test_series_details_dialog_save_checkbox_persistence(mock_series_controller, qtbot):
