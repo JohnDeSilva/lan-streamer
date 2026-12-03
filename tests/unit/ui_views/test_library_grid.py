@@ -218,6 +218,17 @@ class TestOnLibraryChanged:
             assert view.series_list_widget.count() == 1
             assert "Dune Collection" in view.series_list_widget.item(0).text()
 
+            # Drill into the collection card -> shows the movie inside + back button
+            view.on_item_clicked(view.series_list_widget.item(0))
+            assert view.collections_back_button.isVisible()
+            assert view.series_list_widget.count() == 1
+            assert "Dune (2021)" in view.series_list_widget.item(0).text()
+
+            # Click back -> returns to collection cards
+            view.collections_back_button.click()
+            assert not view.collections_back_button.isVisible()
+            assert "Dune Collection" in view.series_list_widget.item(0).text()
+
     def test_combined_view_shows_combined_scroll(self, grid_view) -> None:
         view, controller = grid_view
         view.show()  # Widget must be shown for isVisible() to return True

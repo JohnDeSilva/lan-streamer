@@ -16,7 +16,12 @@ from lan_streamer.db.library_shared import (
     _update_field_safely,
     get_session,
 )
-from lan_streamer.db.models import MediaFile, Movie, MovieLibrary
+from lan_streamer.db.models import (
+    CustomCollectionItem,
+    MediaFile,
+    Movie,
+    MovieLibrary,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -207,6 +212,9 @@ def load_movie_library(library_name: str | list[str]) -> dict[str, Any]:
                     selectinload(Movie.libraries),
                     selectinload(Movie.media_files),
                     selectinload(Movie.playback_state),
+                    selectinload(Movie.custom_collection_items).selectinload(
+                        CustomCollectionItem.collection
+                    ),
                 )
                 .order_by(Movie.name)
             ).all()
@@ -283,6 +291,9 @@ def _load_existing_movies_for_save(
                     selectinload(Movie.libraries),
                     selectinload(Movie.media_files),
                     selectinload(Movie.playback_state),
+                    selectinload(Movie.custom_collection_items).selectinload(
+                        CustomCollectionItem.collection
+                    ),
                 )
             ).all()
             if movie_obj.name is not None
@@ -300,6 +311,9 @@ def _load_existing_movies_for_save(
                     selectinload(Movie.libraries),
                     selectinload(Movie.media_files),
                     selectinload(Movie.playback_state),
+                    selectinload(Movie.custom_collection_items).selectinload(
+                        CustomCollectionItem.collection
+                    ),
                 )
             ).all()
             if movie_obj.path is not None
@@ -529,6 +543,9 @@ def save_movie_data(
                     selectinload(Movie.libraries),
                     selectinload(Movie.media_files),
                     selectinload(Movie.playback_state),
+                    selectinload(Movie.custom_collection_items).selectinload(
+                        CustomCollectionItem.collection
+                    ),
                 )
             ).first()
 

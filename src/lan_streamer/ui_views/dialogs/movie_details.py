@@ -62,6 +62,13 @@ class MovieDetailsDialog(QDialog):
         self.year_edit: QLineEdit = QLineEdit()
         self.rating_edit: QLineEdit = QLineEdit()
         self.genre_edit: QLineEdit = QLineEdit()
+        self.tmdb_collection_edit: QLineEdit = QLineEdit()
+        self.tmdb_collection_edit.setReadOnly(True)
+        self.tmdb_collection_edit.setPlaceholderText("Not part of a TMDB collection")
+        self.custom_collections_edit: QLineEdit = QLineEdit()
+        self.custom_collections_edit.setPlaceholderText(
+            "Comma-separated collection names (e.g. 4K Favorites, Sci-Fi)"
+        )
         self.locked_checkbox: QCheckBox = QCheckBox(
             "Lock Metadata (Prevents automatic updates during scans)"
         )
@@ -132,6 +139,21 @@ class MovieDetailsDialog(QDialog):
         form.addWidget(QLabel("Genre:"), 4, 0)
         form.addWidget(self.genre_edit, 4, 1)
 
+        form.addWidget(QLabel("TMDB Collection:"), 5, 0)
+        form.addWidget(self.tmdb_collection_edit, 5, 1)
+
+        form.addWidget(QLabel("Custom Collections:"), 6, 0)
+        custom_collections_row = QHBoxLayout()
+        custom_collections_row.setContentsMargins(0, 0, 0, 0)
+        custom_collections_row.setSpacing(6)
+        custom_collections_row.addWidget(self.custom_collections_edit, 1)
+        self.manage_collections_button: QPushButton = QPushButton("Manage…")
+        self.manage_collections_button.clicked.connect(
+            self._on_manage_collections_clicked
+        )
+        custom_collections_row.addWidget(self.manage_collections_button)
+        form.addLayout(custom_collections_row, 6, 1)
+
         layout.addLayout(form)
         layout.addWidget(self.locked_checkbox)
 
@@ -166,6 +188,15 @@ class MovieDetailsDialog(QDialog):
         self.year_edit.setText(str(self.movie_record.get("year") or ""))
         self.rating_edit.setText(self.movie_record.get("rating") or "")
         self.genre_edit.setText(self.movie_record.get("genre") or "")
+        self.tmdb_collection_edit.setText(
+            str(self.movie_record.get("collection_name") or "")
+        )
+        custom_collection_names = [
+            str(entry.get("name") or "").strip()
+            for entry in (self.movie_record.get("custom_collections") or [])
+            if isinstance(entry, dict) and entry.get("name")
+        ]
+        self.custom_collections_edit.setText(", ".join(custom_collection_names))
         self.locked_checkbox.setChecked(
             bool(self.movie_record.get("locked_metadata", False))
         )
@@ -466,7 +497,37 @@ class MovieDetailsDialog(QDialog):
         self.controller.update_movie_metadata(
             self.movie_name, self.movie_path, metadata
         )
+        custom_names = [
+            part.strip()
+            for part in self.custom_collections_edit.text().split(",")
+            if part.strip()
+        ]
+        save_collections = getattr(
+            self.controller, "save_movie_custom_collections_async", None
+        )
+        if callable(save_collections):
+            save_collections(
+                self.movie_name,
+                custom_names,
+                on_saved=lambda _updated: None,
+                on_error=lambda err: logger.warning(
+                    "Failed saving custom collections for '%s': %s",
+                    self.movie_name,
+                    err,
+                ),
+            )
         self.accept()
+
+    @Slot()
+    def _on_manage_collections_clicked(self) -> None:
+        from lan_streamer.ui_views.dialogs.collection_manager import (
+            CollectionManagerDialog,
+        )
+
+        dialog = CollectionManagerDialog(self.controller, self.movie_name, parent=self)
+        if dialog.exec():
+            selected_names = dialog.get_selected_collection_names()
+            self.custom_collections_edit.setText(", ".join(selected_names))
 
     @Slot()
     def _on_search_tmdb_clicked(self) -> None:

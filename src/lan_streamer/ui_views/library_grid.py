@@ -124,6 +124,14 @@ class LibraryGridView(QWidget):
         push_history_button.clicked.connect(self.controller.trigger_jellyfin_push)
         actions_toolbar_layout.addWidget(push_history_button)
 
+        self.collections_back_button: QPushButton = QPushButton("← All Collections")
+        self.collections_back_button.clicked.connect(self._on_collections_back_clicked)
+        self.collections_back_button.setVisible(False)
+        actions_toolbar_layout.addWidget(self.collections_back_button)
+
+        self._active_collection_name: str | None = None
+        self._active_collection_kind: str | None = None
+
         actions_toolbar_layout.addStretch()
         main_layout.addWidget(self.actions_toolbar_widget)
 
@@ -393,6 +401,9 @@ class LibraryGridView(QWidget):
     @Slot(str)
     def on_library_changed(self, library_name: str) -> None:
         if library_name == "Combined View":
+            self._active_collection_name = None
+            self._active_collection_kind = None
+            self.collections_back_button.setVisible(False)
             self.controller.current_library_name = "Combined View"
             self.controller.current_tab_name = "Combined View"
             self.controller.check_combined_view_freshness()
@@ -415,8 +426,14 @@ class LibraryGridView(QWidget):
             self.filter_watched_checkbox.setVisible(True)
             self.combined_scroll_area.setVisible(False)
             if library_name == "Movie Collections":
+                self._active_collection_name = None
+                self._active_collection_kind = None
+                self.collections_back_button.setVisible(False)
                 self.controller.load_movie_collections_tab()
             elif library_name:
+                self._active_collection_name = None
+                self._active_collection_kind = None
+                self.collections_back_button.setVisible(False)
                 self.controller.select_library(library_name)
 
     @Slot()
@@ -483,9 +500,134 @@ class LibraryGridView(QWidget):
             self._last_order_mode = None
         self.order_selector.blockSignals(False)
 
+    def _on_collections_back_clicked(self) -> None:
+        self._active_collection_name = None
+        self._active_collection_kind = None
+        self.collections_back_button.setVisible(False)
+        self.populate_grid()
+
+    def _build_collection_entries(self) -> list[dict[str, Any]]:
+        """Aggregate TMDB and custom collections into grid card entries."""
+        grouped: dict[tuple[str, str], dict[str, Any]] = {}
+        for movie_data in self.controller.cached_library_data.values():
+            if not isinstance(movie_data, dict) or "seasons" in movie_data:
+                continue
+            poster_path = str(movie_data.get("poster_path") or "")
+            metrics = movie_data.get("metrics", {})
+            date_added = int(metrics.get("max_date_added") or 0)
+            year_text = str(movie_data.get("year") or "")
+            is_watched = bool(movie_data.get("watched", False))
+
+            tmdb_collection = str(movie_data.get("collection_name") or "").strip()
+            if tmdb_collection:
+                key = ("tmdb", tmdb_collection.lower())
+                entry = grouped.setdefault(
+                    key,
+                    {
+                        "name": tmdb_collection,
+                        "collection_kind": "tmdb",
+                        "poster_path": poster_path,
+                        "date_added": date_added,
+                        "effective_air_date": year_text,
+                        "watched_count": 0,
+                        "total_count": 0,
+                        "is_movie": False,
+                        "is_collection": True,
+                        "last_played_at": 0,
+                        "is_fully_watched": True,
+                        "is_next_up_candidate": False,
+                    },
+                )
+                entry["total_count"] += 1
+                if is_watched:
+                    entry["watched_count"] += 1
+                else:
+                    entry["is_fully_watched"] = False
+                if not entry["poster_path"] and poster_path:
+                    entry["poster_path"] = poster_path
+                entry["date_added"] = max(entry["date_added"], date_added)
+                entry["effective_air_date"] = max(
+                    entry["effective_air_date"], year_text
+                )
+
+            for custom_entry in movie_data.get("custom_collections") or []:
+                if not isinstance(custom_entry, dict):
+                    continue
+                custom_name = str(custom_entry.get("name") or "").strip()
+                if not custom_name:
+                    continue
+                key = ("custom", custom_name.lower())
+                entry = grouped.setdefault(
+                    key,
+                    {
+                        "name": custom_name,
+                        "collection_kind": "custom",
+                        "poster_path": poster_path,
+                        "date_added": date_added,
+                        "effective_air_date": year_text,
+                        "watched_count": 0,
+                        "total_count": 0,
+                        "is_movie": False,
+                        "is_collection": True,
+                        "last_played_at": 0,
+                        "is_fully_watched": True,
+                        "is_next_up_candidate": False,
+                    },
+                )
+                entry["total_count"] += 1
+                if is_watched:
+                    entry["watched_count"] += 1
+                else:
+                    entry["is_fully_watched"] = False
+                if not entry["poster_path"] and poster_path:
+                    entry["poster_path"] = poster_path
+                entry["date_added"] = max(entry["date_added"], date_added)
+                entry["effective_air_date"] = max(
+                    entry["effective_air_date"], year_text
+                )
+
+        entries = list(grouped.values())
+        if self.controller.filter_out_watched:
+            entries = [entry for entry in entries if not entry["is_fully_watched"]]
+        return entries
+
+    def _movie_matches_active_collection(self, movie_data: dict[str, Any]) -> bool:
+        if not self._active_collection_name:
+            return True
+        target_lower = self._active_collection_name.strip().lower()
+        if self._active_collection_kind == "tmdb":
+            return (
+                str(movie_data.get("collection_name") or "").strip().lower()
+                == target_lower
+            )
+        if self._active_collection_kind == "custom":
+            return any(
+                str(entry.get("name") or "").strip().lower() == target_lower
+                for entry in (movie_data.get("custom_collections") or [])
+                if isinstance(entry, dict)
+            )
+        return False
+
     def _build_series_entries(self) -> list[dict[str, Any]]:
+        if (
+            self.controller.current_tab_name == "Movie Collections"
+            and self._active_collection_name is None
+        ):
+            self.collections_back_button.setVisible(False)
+            return self._build_collection_entries()
+
+        if self.controller.current_tab_name == "Movie Collections":
+            self.collections_back_button.setVisible(True)
+        else:
+            self.collections_back_button.setVisible(False)
+
         series_entries: list[dict[str, Any]] = []
         for series_name, series_data in self.controller.cached_library_data.items():
+            if (
+                self.controller.current_tab_name == "Movie Collections"
+                and not self._movie_matches_active_collection(series_data)
+            ):
+                continue
             metrics_dictionary: dict[str, Any] = series_data.get("metrics", {})
             is_movie: bool = "seasons" not in series_data
             metadata_dictionary: dict[str, Any] = (
@@ -596,15 +738,26 @@ class LibraryGridView(QWidget):
             is_movie: bool = entry_record["is_movie"]
             poster_path_value: str = entry_record["poster_path"]
 
-            if is_movie:
+            if entry_record.get("is_collection"):
+                movie_word = "movie" if total_count == 1 else "movies"
+                kind_label = (
+                    "Custom"
+                    if entry_record.get("collection_kind") == "custom"
+                    else "TMDB"
+                )
+                display_label: str = f"{series_title}\n({total_count} {movie_word})"
+                tooltip_text: str = (
+                    f"{kind_label} Collection • {watched_count}/{total_count} watched"
+                )
+            elif is_movie:
                 status_string: str = "Watched" if watched_count > 0 else "Unwatched"
                 collection_name = str(entry_record.get("collection_name") or "").strip()
                 if (
                     self.controller.current_tab_name == "Movie Collections"
                     and collection_name
                 ):
-                    display_label: str = f"{series_title}\n({collection_name})"
-                    tooltip_text: str = f"{collection_name} • {status_string}"
+                    display_label = f"{series_title}\n({collection_name})"
+                    tooltip_text = f"{collection_name} • {status_string}"
                 else:
                     display_label = f"{series_title}\n({status_string})"
                     tooltip_text = status_string
@@ -626,6 +779,12 @@ class LibraryGridView(QWidget):
                 list_item.setToolTip(tooltip_text)
                 if list_item.data(Qt.ItemDataRole.UserRole) != series_title:
                     list_item.setData(Qt.ItemDataRole.UserRole, series_title)
+                collection_metadata = (
+                    ("collection", entry_record.get("collection_kind"))
+                    if entry_record.get("is_collection")
+                    else None
+                )
+                list_item.setData(Qt.ItemDataRole.UserRole + 2, collection_metadata)
 
                 stored_poster: Any = list_item.data(poster_role)
                 if stored_poster != poster_path_value:
@@ -634,6 +793,12 @@ class LibraryGridView(QWidget):
             else:
                 new_item: QListWidgetItem = QListWidgetItem(display_label)
                 new_item.setData(Qt.ItemDataRole.UserRole, series_title)
+                new_item.setData(
+                    Qt.ItemDataRole.UserRole + 2,
+                    ("collection", entry_record.get("collection_kind"))
+                    if entry_record.get("is_collection")
+                    else None,
+                )
                 new_item.setData(poster_role, poster_path_value)
                 new_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 new_item.setToolTip(tooltip_text)
@@ -696,6 +861,13 @@ class LibraryGridView(QWidget):
     @Slot(QListWidgetItem)
     def on_item_clicked(self, item_target: QListWidgetItem) -> None:
         title: str = item_target.data(Qt.ItemDataRole.UserRole)
+        item_metadata = item_target.data(Qt.ItemDataRole.UserRole + 2)
+        if isinstance(item_metadata, tuple) and item_metadata[0] == "collection":
+            self._active_collection_name = title
+            self._active_collection_kind = str(item_metadata[1] or "tmdb")
+            self.collections_back_button.setVisible(True)
+            self.populate_grid()
+            return
         if title:
             logger.info(f"Library item clicked: '{title}'")
             library_config = config.libraries.get(
@@ -721,6 +893,18 @@ class LibraryGridView(QWidget):
         if not item_title:
             return
 
+        item_metadata = list_item.data(Qt.ItemDataRole.UserRole + 2)
+        if isinstance(item_metadata, tuple) and item_metadata[0] == "collection":
+            if item_metadata[1] == "custom":
+                context_menu = QMenu(self)
+                delete_action = QAction("Delete Custom Collection", self)
+                delete_action.triggered.connect(
+                    lambda: self.controller.delete_custom_collection_async(item_title)
+                )
+                context_menu.addAction(delete_action)
+                context_menu.exec(self.series_list_widget.mapToGlobal(position))
+            return
+
         item_data = self.controller.cached_library_data.get(item_title, {})
         is_movie = "seasons" not in item_data or item_data.get("type") == "movie"
 
@@ -733,6 +917,12 @@ class LibraryGridView(QWidget):
                 lambda: self.controller.mark_movie_watched(item_title, not is_watched)
             )
             context_menu.addAction(toggle_action)
+
+            manage_collections_action = QAction("Manage Collections…", self)
+            manage_collections_action.triggered.connect(
+                lambda: self._open_collection_manager(item_title)
+            )
+            context_menu.addAction(manage_collections_action)
         else:
             metrics_dictionary = item_data.get("metrics", {})
             total_episodes = metrics_dictionary.get("total_episodes", 0)
@@ -901,6 +1091,14 @@ class LibraryGridView(QWidget):
         row_layout.addWidget(h_list)
 
         return row_container
+
+    def _open_collection_manager(self, movie_name: str) -> None:
+        from lan_streamer.ui_views.dialogs.collection_manager import (
+            CollectionManagerDialog,
+        )
+
+        dialog = CollectionManagerDialog(self.controller, movie_name, parent=self)
+        dialog.exec()
 
     def _on_combined_item_context_menu(
         self, position: QPoint, list_widget: QListWidget
