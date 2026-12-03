@@ -1,3 +1,21 @@
+## v0.69.0rc0 (2026-12-03)
+
+### Feat
+
+- Add extended TMDB movie metadata, agent persistence, and MovieDetailView display
+- **collections**: add many-to-many custom collections and Movie Details UI
+- **movies**: redesign movie detail view and add TMDB collection support
+- **agent**: add episode-level MAL mapping and sortable search results
+- **agent**: add Jellyfin configuration inputs to agent web UI and control dialog
+- **updater**: automate macOS .app bundle replacement and ensure clean exit
+
+### Fix
+
+- Persist remote cast credits in media_cast and support multi-library CastDetailView navigation
+- **ui**: Replace Movie Collections tab with inline Group Collections toggle on movie tabs
+- **ui**: Remove Pull/Push Watch History buttons from library tabs
+- **ui**: clear stale series episodes and show loading placeholder on switch
+
 ## v0.68.0 (2026-12-03)
 
 ### Feat
