@@ -1,3 +1,19 @@
+## v0.70.0 (2026-12-03)
+
+### Feat
+
+- **agent-ui**: display existing collections and add custom collection management
+- **metadata**: refresh cast on match and trigger remote agent refresh
+- **movie-detail**: display collection names and multiple collections
+- **cast**: persist and sync people and media_cast in scan agent and desktop
+- **collections**: allow setting custom posters for opened collections
+
+### Fix
+
+- **agent**: resolve mypy type errors in repository
+- **agent**: guard missing credits methods on TMDB clients during metadata match
+- **movie-details**: make custom collections read-only and manage via dialog
+
 ## v0.70.0rc0-1 (2026-12-03)
 
 ### Fix
