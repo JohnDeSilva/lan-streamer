@@ -541,99 +541,16 @@ class MovieDetailView(QWidget):
             movie_record = self.controller.cached_library_data.get(movie_name, {})
             tmdb_identifier = str(movie_record.get("tmdb_identifier") or "").strip()
             if tmdb_identifier:
-                serialized_cast = self._fetch_tmdb_cast_entries(tmdb_identifier)
+                from lan_streamer.services.metadata_cast import fetch_tmdb_cast_entries
+
+                serialized_cast = fetch_tmdb_cast_entries(
+                    tmdb_identifier,
+                    media_type="movie",
+                    media_title=movie_name,
+                    library_name=self._resolve_target_library_name(movie_name),
+                    poster_path=str(movie_record.get("poster_path") or ""),
+                )
         return movie_database_identifier, serialized_cast
-
-    def _fetch_tmdb_cast_entries(self, tmdb_identifier: str) -> list[dict[str, Any]]:
-        """Fetch movie credits from TMDB and cache profile images locally."""
-        from lan_streamer.providers.tmdb import tmdb_client
-
-        if not tmdb_client.is_configured():
-            return []
-        try:
-            numeric_identifier = int(tmdb_identifier)
-        except ValueError:
-            return []
-
-        credits_payload = tmdb_client.get_movie_credits(numeric_identifier)
-        if not isinstance(credits_payload, dict) or not credits_payload:
-            return []
-
-        role_map = {
-            "Director": "director",
-            "Writer": "writer",
-            "Screenplay": "writer",
-            "Producer": "producer",
-        }
-        entries: list[dict[str, Any]] = []
-        seen_keys: set[tuple[int, str]] = set()
-
-        for crew_member in credits_payload.get("crew") or []:
-            if not isinstance(crew_member, dict):
-                continue
-            role = role_map.get(str(crew_member.get("job") or ""))
-            person_tmdb_identifier = crew_member.get("id")
-            if not role or not person_tmdb_identifier:
-                continue
-            dedup_key = (int(person_tmdb_identifier), role)
-            if dedup_key in seen_keys:
-                continue
-            seen_keys.add(dedup_key)
-            remote_profile_path = str(crew_member.get("profile_path") or "")
-            local_profile_path = (
-                tmdb_client.download_and_cache_profile(
-                    remote_profile_path, int(person_tmdb_identifier)
-                )
-                if remote_profile_path
-                else ""
-            )
-            entries.append(
-                {
-                    "person_id": None,
-                    "name": str(crew_member.get("name") or "Unknown"),
-                    "profile_path": local_profile_path or None,
-                    "character": None,
-                    "role": role,
-                }
-            )
-            if len(entries) >= 5:
-                break
-
-        raw_cast = sorted(
-            (
-                item
-                for item in (credits_payload.get("cast") or [])
-                if isinstance(item, dict) and item.get("id")
-            ),
-            key=lambda item: item.get("order") or 9999,
-        )
-        for cast_member in raw_cast:
-            if len(entries) >= 20:
-                break
-            person_tmdb_identifier = int(cast_member["id"])
-            dedup_key = (person_tmdb_identifier, "actor")
-            if dedup_key in seen_keys:
-                continue
-            seen_keys.add(dedup_key)
-            remote_profile_path = str(cast_member.get("profile_path") or "")
-            local_profile_path = (
-                tmdb_client.download_and_cache_profile(
-                    remote_profile_path, person_tmdb_identifier
-                )
-                if remote_profile_path
-                else ""
-            )
-            entries.append(
-                {
-                    "person_id": None,
-                    "name": str(cast_member.get("name") or "Unknown"),
-                    "profile_path": local_profile_path or None,
-                    "character": cast_member.get("character"),
-                    "role": "actor",
-                }
-            )
-
-        return entries
 
     def _fetch_movie_backdrop_path(self, movie_name: str) -> str | None:
         """Fetch the preferred local backdrop image path for a movie."""

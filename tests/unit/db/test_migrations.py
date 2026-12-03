@@ -878,3 +878,93 @@ def test_add_extended_movie_tmdb_fields_migration(tmp_path):
             == "Arrival"
         )
     engine.dispose()
+
+
+def test_add_remote_media_fields_to_media_cast_migration(tmp_path):
+    """Upgrading to aec1a23564a1 adds remote media columns on media_cast and downgrading drops them."""
+    db_file = tmp_path / "media_cast_remote_fields.db"
+    db_url = f"sqlite:///{db_file}"
+
+    alembic_configuration = Config("alembic.ini")
+    alembic_configuration.set_main_option("sqlalchemy.url", db_url)
+
+    command.upgrade(alembic_configuration, "f9719f7738eb")
+
+    engine = sa.create_engine(db_url)
+    person_identifier = b"person_cast_0001"
+    cast_identifier = b"mediacast_000001"
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "INSERT INTO people (id, name, updated_at) "
+                "VALUES (:id, :name, :updated_at)"
+            ),
+            {"id": person_identifier, "name": "Adam Scott", "updated_at": 0},
+        )
+
+    command.upgrade(alembic_configuration, "aec1a23564a1")
+
+    expected_columns = {
+        "library_name",
+        "media_type",
+        "media_title",
+        "media_tmdb_identifier",
+        "poster_path",
+    }
+    with engine.begin() as connection:
+        inspector = sa.inspect(connection)
+        cast_columns = {
+            column["name"] for column in inspector.get_columns("media_cast")
+        }
+        assert expected_columns.issubset(cast_columns)
+        connection.execute(
+            sa.text(
+                "INSERT INTO media_cast (id, person_id, role, sort_order, "
+                "library_name, media_type, media_title, media_tmdb_identifier, poster_path) "
+                "VALUES (:id, :person_id, :role, :sort_order, "
+                ":library_name, :media_type, :media_title, :media_tmdb_identifier, :poster_path)"
+            ),
+            {
+                "id": cast_identifier,
+                "person_id": person_identifier,
+                "role": "actor",
+                "sort_order": 0,
+                "library_name": "Remote TV",
+                "media_type": "series",
+                "media_title": "Severance",
+                "media_tmdb_identifier": "95396",
+                "poster_path": "/tmp/severance.jpg",
+            },
+        )
+        row = (
+            connection.execute(
+                sa.text(
+                    "SELECT library_name, media_type, media_title, media_tmdb_identifier, poster_path "
+                    "FROM media_cast WHERE id = :id"
+                ),
+                {"id": cast_identifier},
+            )
+            .mappings()
+            .one()
+        )
+        assert row["library_name"] == "Remote TV"
+        assert row["media_type"] == "series"
+        assert row["media_title"] == "Severance"
+        assert row["media_tmdb_identifier"] == "95396"
+        assert row["poster_path"] == "/tmp/severance.jpg"
+
+    command.downgrade(alembic_configuration, "f9719f7738eb")
+    with engine.connect() as connection:
+        inspector = sa.inspect(connection)
+        cast_columns = {
+            column["name"] for column in inspector.get_columns("media_cast")
+        }
+        assert expected_columns.isdisjoint(cast_columns)
+        assert (
+            connection.execute(
+                sa.text("SELECT name FROM people WHERE id = :id"),
+                {"id": person_identifier},
+            ).scalar()
+            == "Adam Scott"
+        )
+    engine.dispose()
