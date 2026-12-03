@@ -943,9 +943,10 @@ class Controller(QObject):
         query_text: str,
         library_names: list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        """Search series and movies by name.
+        """Search series and movies by name across local DB and remote cache.
 
-        Delegates to ``db.search_media_names``.
+        Queries ``db.search_media_names`` for local/hybrid libraries and
+        searches ``_remote_library_memory_cache`` for live remote libraries.
 
         Args:
             query_text: The search query string.
@@ -961,15 +962,99 @@ class Controller(QObject):
             query_text,
             library_names,
         )
+        db_results: list[dict[str, Any]] = []
         try:
-            return self._db.search_media_names(query_text, library_names)
+            db_results = self._db.search_media_names(query_text, library_names)
         except Exception:
             logger.exception(
                 "Controller.search_media failed for query='%s' libraries=%s",
                 query_text,
                 library_names,
             )
+
+        clean_query = (query_text or "").strip()
+        if len(clean_query) < 2:
+            return db_results
+
+        remote_results = self._search_remote_memory_cache(clean_query, library_names)
+        if not remote_results:
+            return db_results
+
+        seen_keys: set[tuple[str, str, str]] = set()
+        merged_results: list[dict[str, Any]] = []
+        for entry in db_results + remote_results:
+            dedup_key = (
+                str(entry.get("name") or "").lower(),
+                str(entry.get("library_name") or ""),
+                str(entry.get("type") or ""),
+            )
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
+            merged_results.append(entry)
+
+        query_lower = clean_query.lower()
+
+        def sort_key(item: dict[str, Any]) -> tuple[int, str]:
+            name_lower = str(item.get("name") or "").lower()
+            if name_lower == query_lower:
+                return (0, name_lower)
+            if name_lower.startswith(query_lower):
+                return (1, name_lower)
+            return (2, name_lower)
+
+        merged_results.sort(key=sort_key)
+        return merged_results[:50]
+
+    def _search_remote_memory_cache(
+        self,
+        clean_query: str,
+        library_names: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Search in-memory remote library snapshots by series or movie name."""
+        if not self._remote_library_memory_cache:
             return []
+
+        query_lower = clean_query.lower()
+        target_libraries = (
+            list(library_names)
+            if library_names
+            else list(self._remote_library_memory_cache.keys())
+        )
+        results: list[dict[str, Any]] = []
+        for library_name in target_libraries:
+            items_dict = self._remote_library_memory_cache.get(library_name)
+            if not isinstance(items_dict, dict):
+                continue
+            library_config = self._config.libraries.get(library_name, {})
+            is_movie_library = library_config.get("type", "tv") == "movie"
+            for item_name, item_data in items_dict.items():
+                if not isinstance(item_data, dict):
+                    continue
+                if query_lower not in item_name.lower():
+                    continue
+                is_movie = is_movie_library or (
+                    item_data.get("type") == "movie" or "seasons" not in item_data
+                )
+                metadata = item_data.get("metadata")
+                poster_path = (
+                    item_data.get("poster_path")
+                    or (
+                        metadata.get("poster_path")
+                        if isinstance(metadata, dict)
+                        else None
+                    )
+                    or ""
+                )
+                results.append(
+                    {
+                        "name": item_name,
+                        "library_name": library_name,
+                        "poster_path": poster_path,
+                        "type": "movie" if is_movie else "series",
+                    }
+                )
+        return results
 
     def set_sort_mode(self, mode: str) -> None:
         if self.sort_mode != mode:
