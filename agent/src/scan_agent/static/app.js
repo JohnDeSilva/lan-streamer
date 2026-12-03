@@ -2,7 +2,7 @@
  * Main Single Page Application controller for LAN Streamer Scan Agent.
  */
 import { api } from "./api.js";
-import { escapeHtml, getPosterUrl, debounce, parseScanProgressStep, buildBrowseParams, filterLibrariesForBrowseType, matchEpisodesSequentially, buildManualMappingPayload, resolveLogLevel, isLogLevelVisible, filterSeriesWithEpisodes, getSeriesWatchedStats, getSeasonWatchedStats, isMediaWatched } from "./logic.js";
+import { escapeHtml, getPosterUrl, debounce, parseScanProgressStep, buildBrowseParams, filterLibrariesForBrowseType, matchEpisodesSequentially, buildManualMappingPayload, resolveLogLevel, isLogLevelVisible, filterSeriesWithEpisodes, getSeriesWatchedStats, getSeasonWatchedStats, isMediaWatched, filterAndSortMalResults } from "./logic.js";
 
 
 // State
@@ -527,8 +527,10 @@ async function showSeriesDetail(seriesId) {
                         <td>${episode.air_date || "-"}</td>
                         <td>${episode.runtime_seconds ? Math.round(episode.runtime_seconds / 60) + "m" : "-"}</td>
                         <td>
-                            <div style="display: flex; align-items: center; gap: 0.5rem;">
+                            <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
                                 <span>${episode.watched ? "✅ Watched" : "Unwatched"}</span>
+                                ${episode.myanimelist_anime_id ? `<span class="badge badge-info">MAL: ${episode.myanimelist_anime_id}${episode.myanimelist_episode_number ? ` #${episode.myanimelist_episode_number}` : ""}</span>` : ""}
+                                <button class="btn btn-secondary btn-xs btn-match-episode-mal" data-season-id="${season.id}" data-episode-id="${episode.id}">Match MAL</button>
                                 <button class="btn btn-secondary btn-xs btn-toggle-episode-watched" data-episode-id="${episode.id}" data-watched="${episode.watched ? 'true' : 'false'}">
                                     ${episode.watched ? "Mark Unwatched" : "Mark Watched"}
                                 </button>
@@ -641,6 +643,20 @@ async function showSeriesDetail(seriesId) {
             };
         });
 
+        document.querySelectorAll(".btn-match-episode-mal").forEach((button) => {
+            button.onclick = () => {
+                const seasonId = parseInt(button.getAttribute("data-season-id"), 10);
+                const episodeId = parseInt(button.getAttribute("data-episode-id"), 10);
+                const season = (item.seasons || []).find((entry) => entry.id === seasonId);
+                const episode = season
+                    ? (season.episodes || []).find((entry) => entry.id === episodeId)
+                    : null;
+                if (season && episode) {
+                    openMalEpisodeMatchModal(item, season, episode);
+                }
+            };
+        });
+
         document.getElementById("btnOpenTmdbMatch").onclick = () => openTmdbMatchModal("series", item.id, item.name || item.folder_name);
         document.getElementById("btnOpenRename").onclick = () => openRenameModal("series", item.id);
         document.getElementById("btnOpenManualMapper").onclick = () => openManualMapperModal(item);
@@ -722,22 +738,63 @@ async function showMovieDetail(movieId) {
 }
 
 // -------------------------------------------------------------
-// MyAnimeList Season Match Modal
+// MyAnimeList Season / Episode Match Modal
 // -------------------------------------------------------------
 let malMatchTarget = null;
+let malMatchSearchResults = [];
+let malMatchSortKey = "";
+let malMatchSortDirection = "asc";
+
+function resetMalMatchModalState() {
+    malMatchSearchResults = [];
+    malMatchSortKey = "";
+    malMatchSortDirection = "asc";
+    const typeFilter = document.getElementById("malMatchMediaTypeFilter");
+    if (typeFilter) {
+        typeFilter.value = "";
+    }
+    updateMalSortIndicators();
+    const tbody = document.getElementById("malMatchResultsBody");
+    if (tbody) {
+        tbody.innerHTML = "";
+    }
+}
+
+function updateMalSortIndicators() {
+    document.querySelectorAll(".mal-sortable-header").forEach((header) => {
+        const indicator = header.querySelector(".mal-sort-indicator");
+        if (!indicator) {
+            return;
+        }
+        const headerKey = header.getAttribute("data-sort-key");
+        if (headerKey === malMatchSortKey) {
+            indicator.textContent = malMatchSortDirection === "desc" ? "▼" : "▲";
+        } else {
+            indicator.textContent = "";
+        }
+    });
+}
 
 function openMalSeasonMatchModal(seriesItem, seasonItem) {
     malMatchTarget = {
+        mode: "season",
         seriesId: seriesItem.id,
         seasonId: seasonItem.id,
         seasonNumber: seasonItem.season_number,
         seasonName: seasonItem.name || `Season ${seasonItem.season_number}`,
     };
     const seriesTitle = seriesItem.name || seriesItem.folder_name || "";
+    const modalTitle = document.getElementById("malMatchModalTitle");
     const queryInput = document.getElementById("malMatchSearchQuery");
     const startInput = document.getElementById("malMatchStartEpisode");
+    const episodeLabel = document.getElementById("malMatchEpisodeLabel");
     const targetLabel = document.getElementById("malMatchTargetLabel");
-    const tbody = document.getElementById("malMatchResultsBody");
+    if (modalTitle) {
+        modalTitle.textContent = "Match Season to MyAnimeList";
+    }
+    if (episodeLabel) {
+        episodeLabel.textContent = "Start Ep #";
+    }
     if (queryInput) {
         queryInput.value = seasonItem.season_number > 1
             ? `${seriesTitle} Season ${seasonItem.season_number}`
@@ -749,10 +806,97 @@ function openMalSeasonMatchModal(seriesItem, seasonItem) {
     if (targetLabel) {
         targetLabel.textContent = `${seriesTitle} — ${malMatchTarget.seasonName}${seasonItem.myanimelist_id ? ` (Current MAL ID: ${seasonItem.myanimelist_id})` : ""}`;
     }
-    if (tbody) {
-        tbody.innerHTML = "";
-    }
+    resetMalMatchModalState();
     openModal("malMatchModal");
+}
+
+function openMalEpisodeMatchModal(seriesItem, seasonItem, episodeItem) {
+    const seasonName = seasonItem.name || `Season ${seasonItem.season_number}`;
+    const episodeTitle = episodeItem.name || `Episode ${episodeItem.episode_number}`;
+    malMatchTarget = {
+        mode: "episode",
+        seriesId: seriesItem.id,
+        seasonId: seasonItem.id,
+        episodeId: episodeItem.id,
+        episodeNumber: episodeItem.episode_number,
+        episodeName: episodeTitle,
+    };
+    const seriesTitle = seriesItem.name || seriesItem.folder_name || "";
+    const modalTitle = document.getElementById("malMatchModalTitle");
+    const queryInput = document.getElementById("malMatchSearchQuery");
+    const startInput = document.getElementById("malMatchStartEpisode");
+    const episodeLabel = document.getElementById("malMatchEpisodeLabel");
+    const targetLabel = document.getElementById("malMatchTargetLabel");
+    if (modalTitle) {
+        modalTitle.textContent = "Match Episode / Movie / OVA to MyAnimeList";
+    }
+    if (episodeLabel) {
+        episodeLabel.textContent = "MAL Ep #";
+    }
+    if (queryInput) {
+        queryInput.value = seriesTitle;
+    }
+    if (startInput) {
+        startInput.value = String(episodeItem.myanimelist_episode_number || 1);
+    }
+    if (targetLabel) {
+        const currentMapping = episodeItem.myanimelist_anime_id
+            ? ` (Current MAL: ${episodeItem.myanimelist_anime_id} #${episodeItem.myanimelist_episode_number || 1})`
+            : "";
+        targetLabel.textContent = `${seriesTitle} — ${seasonName} — E${episodeItem.episode_number}: ${episodeTitle}${currentMapping}`;
+    }
+    resetMalMatchModalState();
+    openModal("malMatchModal");
+}
+
+function renderMalMatchResults() {
+    const tbody = document.getElementById("malMatchResultsBody");
+    if (!tbody) {
+        return;
+    }
+    const typeFilter = document.getElementById("malMatchMediaTypeFilter");
+    const mediaTypeFilter = typeFilter ? typeFilter.value : "";
+    const displayedResults = filterAndSortMalResults(
+        malMatchSearchResults,
+        mediaTypeFilter,
+        malMatchSortKey,
+        malMatchSortDirection
+    );
+    tbody.innerHTML = "";
+    if (displayedResults.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6">No MyAnimeList entries found</td></tr>';
+        return;
+    }
+    displayedResults.forEach((entry) => {
+        const row = document.createElement("tr");
+        const titleText = entry.english_title && entry.english_title !== entry.title
+            ? `${escapeHtml(entry.title)} (${escapeHtml(entry.english_title)})`
+            : escapeHtml(entry.title || "");
+        row.innerHTML = `
+            <td>${entry.id}</td>
+            <td><strong>${titleText}</strong></td>
+            <td>${escapeHtml(entry.media_type || "-")}</td>
+            <td>${entry.num_episodes || "-"}</td>
+            <td>${escapeHtml(entry.start_date || "-")}</td>
+            <td><button type="button" class="btn btn-primary btn-sm" data-mal-id="${entry.id}">Match</button></td>
+        `;
+        row.querySelector("button").onclick = () => applyMalMatch(entry.id);
+        tbody.appendChild(row);
+    });
+}
+
+function toggleMalSort(sortKey) {
+    if (!sortKey) {
+        return;
+    }
+    if (malMatchSortKey === sortKey) {
+        malMatchSortDirection = malMatchSortDirection === "asc" ? "desc" : "asc";
+    } else {
+        malMatchSortKey = sortKey;
+        malMatchSortDirection = "asc";
+    }
+    updateMalSortIndicators();
+    renderMalMatchResults();
 }
 
 async function searchMalForSeason() {
@@ -767,29 +911,8 @@ async function searchMalForSeason() {
     }
     try {
         const response = await api.searchMalAnime(query);
-        const results = response && Array.isArray(response.results) ? response.results : [];
-        if (!tbody) return;
-        tbody.innerHTML = "";
-        if (results.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="6">No MyAnimeList entries found</td></tr>';
-            return;
-        }
-        results.forEach((entry) => {
-            const row = document.createElement("tr");
-            const titleText = entry.english_title && entry.english_title !== entry.title
-                ? `${escapeHtml(entry.title)} (${escapeHtml(entry.english_title)})`
-                : escapeHtml(entry.title || "");
-            row.innerHTML = `
-                <td>${entry.id}</td>
-                <td><strong>${titleText}</strong></td>
-                <td>${escapeHtml(entry.media_type || "-")}</td>
-                <td>${entry.num_episodes || "-"}</td>
-                <td>${escapeHtml(entry.start_date || "-")}</td>
-                <td><button type="button" class="btn btn-primary btn-sm" data-mal-id="${entry.id}">Match</button></td>
-            `;
-            row.querySelector("button").onclick = () => applyMalSeasonMatch(entry.id);
-            tbody.appendChild(row);
-        });
+        malMatchSearchResults = response && Array.isArray(response.results) ? response.results : [];
+        renderMalMatchResults();
     } catch (error) {
         if (tbody) {
             tbody.innerHTML = `<tr><td colspan="6" style="color: var(--accent-red);">${escapeHtml(error.message)}</td></tr>`;
@@ -797,20 +920,30 @@ async function searchMalForSeason() {
     }
 }
 
-async function applyMalSeasonMatch(animeId) {
+async function applyMalMatch(animeId) {
     if (!malMatchTarget) {
         return;
     }
     const startInput = document.getElementById("malMatchStartEpisode");
-    const startingEpisode = startInput ? Math.max(1, parseInt(startInput.value, 10) || 1) : 1;
+    const episodeNumber = startInput ? Math.max(1, parseInt(startInput.value, 10) || 1) : 1;
     try {
-        await api.matchMalSeason(malMatchTarget.seasonId, animeId, startingEpisode);
-        closeModal("malMatchModal");
-        showAlert(`Season matched to MyAnimeList ID ${animeId}!`, "success");
+        if (malMatchTarget.mode === "episode") {
+            await api.matchMalEpisode(malMatchTarget.episodeId, animeId, episodeNumber);
+            closeModal("malMatchModal");
+            showAlert(`Episode matched to MyAnimeList ID ${animeId} (#${episodeNumber})!`, "success");
+        } else {
+            await api.matchMalSeason(malMatchTarget.seasonId, animeId, episodeNumber);
+            closeModal("malMatchModal");
+            showAlert(`Season matched to MyAnimeList ID ${animeId}!`, "success");
+        }
         await showSeriesDetail(malMatchTarget.seriesId);
     } catch (error) {
-        showAlert(`Failed matching season to MyAnimeList: ${error.message}`, "error");
+        showAlert(`Failed matching to MyAnimeList: ${error.message}`, "error");
     }
+}
+
+function applyMalSeasonMatch(animeId) {
+    return applyMalMatch(animeId);
 }
 
 // -------------------------------------------------------------
@@ -1865,7 +1998,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (e.key === "Enter") searchTmdb();
     };
 
-    // MAL Season Match modal
+    // MAL Season / Episode Match modal
     const btnMalMatchSearch = document.getElementById("btnMalMatchSearch");
     if (btnMalMatchSearch) {
         btnMalMatchSearch.onclick = searchMalForSeason;
@@ -1876,6 +2009,13 @@ document.addEventListener("DOMContentLoaded", () => {
             if (e.key === "Enter") searchMalForSeason();
         };
     }
+    const malMatchMediaTypeFilter = document.getElementById("malMatchMediaTypeFilter");
+    if (malMatchMediaTypeFilter) {
+        malMatchMediaTypeFilter.onchange = renderMalMatchResults;
+    }
+    document.querySelectorAll(".mal-sortable-header").forEach((header) => {
+        header.onclick = () => toggleMalSort(header.getAttribute("data-sort-key"));
+    });
 
     // Rename modal
     document.getElementById("btnPreviewRename").onclick = loadRenamePreview;

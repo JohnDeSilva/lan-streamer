@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from scan_agent.api.deps import get_database_session
-from scan_agent.db.models import Season
+from scan_agent.db.models import Episode, Season
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +36,15 @@ class MalSeasonMatchRequest(BaseModel):
 
     anime_id: int = Field(ge=1)
     starting_episode_number: int = Field(default=1, ge=1)
+
+
+class MalEpisodeMatchRequest(BaseModel):
+    """Payload for matching an episode to a specific MyAnimeList entry and episode."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    anime_id: int = Field(ge=1)
+    mal_episode_number: int = Field(default=1, ge=1)
 
 
 def _myanimelist_client() -> Any:
@@ -266,4 +275,38 @@ def mal_match_season(
         "season_id": season.id,
         "myanimelist_id": season.myanimelist_id,
         "episodes_updated": len(sorted_episodes),
+    }
+
+
+@mal_router.post("/services/myanimelist/episodes/{episode_identifier}/match")
+def mal_match_episode(
+    payload: MalEpisodeMatchRequest,
+    episode_identifier: int = Path(ge=1),
+    session: Session = Depends(get_database_session),
+) -> dict[str, Any]:
+    """Match an individual episode to a MyAnimeList entry (series, movie, OVA, etc.)."""
+    episode = session.scalar(select(Episode).where(Episode.id == episode_identifier))
+    if episode is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Episode {episode_identifier} not found.",
+        )
+
+    episode.myanimelist_anime_id = payload.anime_id
+    episode.myanimelist_episode_number = payload.mal_episode_number
+    session.commit()
+    logger.info(
+        "Matched episode %d (season_id=%d, episode_number=%s) to MAL anime_id=%d "
+        "(mal_episode_number=%d)",
+        episode.id,
+        episode.season_id,
+        episode.episode_number,
+        payload.anime_id,
+        payload.mal_episode_number,
+    )
+    return {
+        "status": "matched",
+        "episode_id": episode.id,
+        "myanimelist_anime_id": episode.myanimelist_anime_id,
+        "myanimelist_episode_number": episode.myanimelist_episode_number,
     }

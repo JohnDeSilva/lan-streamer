@@ -338,3 +338,48 @@ export function isMediaWatched(item, mediaType = "episode") {
     }
     return false;
 }
+
+/**
+ * Filter and sort MyAnimeList search results by media type and column key.
+ */
+export function filterAndSortMalResults(
+    results,
+    mediaTypeFilter = "",
+    sortKey = "",
+    sortDirection = "asc"
+) {
+    if (!Array.isArray(results)) {
+        return [];
+    }
+    const normalizedFilter = String(mediaTypeFilter || "").trim().toLowerCase();
+    const filtered = normalizedFilter
+        ? results.filter(
+            (entry) => String(entry?.media_type || "").trim().toLowerCase() === normalizedFilter
+        )
+        : results.slice();
+
+    if (!sortKey) {
+        return filtered;
+    }
+
+    const directionMultiplier = sortDirection === "desc" ? -1 : 1;
+    const numericKeys = new Set(["id", "num_episodes", "mean"]);
+
+    return filtered.sort((left, right) => {
+        if (numericKeys.has(sortKey)) {
+            const leftNum = Number(left?.[sortKey] ?? 0);
+            const rightNum = Number(right?.[sortKey] ?? 0);
+            if (leftNum !== rightNum) {
+                return (leftNum - rightNum) * directionMultiplier;
+            }
+            return (Number(left?.id ?? 0) - Number(right?.id ?? 0)) * directionMultiplier;
+        }
+        const leftValue = String(left?.[sortKey] || "").toLowerCase();
+        const rightValue = String(right?.[sortKey] || "").toLowerCase();
+        const comparison = leftValue.localeCompare(rightValue);
+        if (comparison !== 0) {
+            return comparison * directionMultiplier;
+        }
+        return (Number(left?.id ?? 0) - Number(right?.id ?? 0)) * directionMultiplier;
+    });
+}

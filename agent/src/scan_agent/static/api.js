@@ -168,6 +168,14 @@ export const api = {
                 starting_episode_number: startingEpisodeNumber,
             },
         }),
+    matchMalEpisode: (episodeId, animeId, malEpisodeNumber = 1) =>
+        request(`/services/myanimelist/episodes/${encodeURIComponent(episodeId)}/match`, {
+            method: "POST",
+            body: {
+                anime_id: animeId,
+                mal_episode_number: malEpisodeNumber,
+            },
+        }),
 
     // Database Explorer
     getDatabaseTables: () => request("/database/tables"),
