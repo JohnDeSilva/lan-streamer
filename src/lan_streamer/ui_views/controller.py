@@ -534,13 +534,8 @@ class Controller(QObject):
 
         self._run_collection_task(_save, _after_save, on_error, "save_collections")
 
-    def delete_custom_collection_async(
-        self,
-        collection_name: str,
-        on_deleted: Any = None,
-        on_error: Any = None,
-    ) -> None:
-        """Delete a custom collection locally and on any configured movie agents."""
+    def _get_movie_agent_urls(self) -> list[str]:
+        """Return deduplicated agent URLs configured across all movie libraries."""
         from lan_streamer.system.config import get_library_sources
 
         agent_urls: list[str] = []
@@ -557,6 +552,16 @@ class Controller(QObject):
                     url = str(source_entry["agent_url"]).strip()
                     if url and url not in agent_urls:
                         agent_urls.append(url)
+        return agent_urls
+
+    def delete_custom_collection_async(
+        self,
+        collection_name: str,
+        on_deleted: Any = None,
+        on_error: Any = None,
+    ) -> None:
+        """Delete a custom collection locally and on any configured movie agents."""
+        agent_urls = self._get_movie_agent_urls()
 
         def _delete() -> bool:
             from lan_streamer.db.queries_collections import delete_custom_collection
@@ -615,6 +620,80 @@ class Controller(QObject):
             _after_delete,
             on_error or self.status_changed.emit,
             "delete_collection",
+        )
+
+    def set_collection_poster_async(
+        self,
+        collection_name: str,
+        collection_kind: str,
+        poster_path: str,
+        on_saved: Any = None,
+        on_error: Any = None,
+    ) -> None:
+        """Persist a custom poster image for a TMDB or custom collection."""
+        cleaned_name = collection_name.strip()
+        if not cleaned_name:
+            return
+        agent_urls = self._get_movie_agent_urls() if collection_kind == "custom" else []
+
+        def _save() -> str:
+            if collection_kind == "tmdb":
+                from lan_streamer.db.queries_config import set_app_config
+
+                posters_map = dict(
+                    getattr(self._config, "collection_posters", {}) or {}
+                )
+                posters_map[cleaned_name.lower()] = poster_path
+                self._config.collection_posters = posters_map
+                set_app_config("collection_posters", posters_map)
+                return poster_path
+
+            from lan_streamer.db.queries_collections import (
+                set_custom_collection_poster,
+            )
+            from lan_streamer.services.scan_agent_client import scan_agent_client
+
+            set_custom_collection_poster(cleaned_name, poster_path)
+            for agent_url in agent_urls:
+                try:
+                    scan_agent_client.upload_custom_collection_poster(
+                        agent_url, cleaned_name, poster_path
+                    )
+                except (OSError, RuntimeError, ValueError) as error:
+                    logger.warning(
+                        "Failed uploading custom collection poster for '%s' to '%s': %s",
+                        cleaned_name,
+                        agent_url,
+                        error,
+                    )
+            return poster_path
+
+        def _after_save(saved_path: str) -> None:
+            if collection_kind == "custom":
+                target_lower = cleaned_name.lower()
+                for cache_dict in (
+                    self.cached_library_data,
+                    *self._remote_library_memory_cache.values(),
+                ):
+                    for movie_record in cache_dict.values():
+                        if not isinstance(movie_record, dict):
+                            continue
+                        for entry in movie_record.get("custom_collections") or []:
+                            if (
+                                isinstance(entry, dict)
+                                and str(entry.get("name") or "").strip().lower()
+                                == target_lower
+                            ):
+                                entry["poster_path"] = saved_path
+            self.library_loaded.emit()
+            if callable(on_saved):
+                on_saved(saved_path)
+
+        self._run_collection_task(
+            _save,
+            _after_save,
+            on_error or self.status_changed.emit,
+            "set_collection_poster",
         )
 
     def _run_collection_task(

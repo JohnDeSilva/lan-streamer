@@ -132,6 +132,50 @@ def delete_custom_collection(collection_name_or_id: str) -> bool:
         return True
 
 
+def set_custom_collection_poster(
+    collection_name_or_id: str, poster_path: str
+) -> dict[str, Any] | None:
+    """Update ``poster_path`` for a custom collection matched by UUID or name."""
+    is_valid_uuid = False
+    try:
+        uuid.UUID(collection_name_or_id)
+        is_valid_uuid = True
+    except ValueError:
+        is_valid_uuid = False
+
+    with get_session() as session:
+        if is_valid_uuid:
+            collection = session.scalar(
+                select(CustomCollection).where(
+                    CustomCollection.id == collection_name_or_id
+                )
+            )
+        else:
+            collection = session.scalar(
+                select(CustomCollection).where(
+                    func.lower(CustomCollection.name) == collection_name_or_id.lower()
+                )
+            )
+        if collection is None:
+            return None
+        cleaned_path = poster_path.strip() or None
+        collection.poster_path = cleaned_path
+        session.commit()
+        logger.info(
+            "Updated custom collection '%s' (id=%s) poster_path to '%s'",
+            collection.name,
+            collection.id,
+            cleaned_path,
+        )
+        return {
+            "id": collection.id,
+            "name": collection.name,
+            "overview": collection.overview or "",
+            "poster_path": collection.poster_path or "",
+            "created_at": collection.created_at,
+        }
+
+
 def set_movie_custom_collections(
     movie_name: str,
     library_name: str,

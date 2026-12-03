@@ -912,6 +912,7 @@ class TestScanButtons:
             ]
             assert sorted(drilled_titles) == ["Dune (2021)", "Dune: Part Two (2024)"]
             assert not view.collections_back_button.isHidden()
+            assert not view.collection_poster_button.isHidden()
 
             # Sort inside collection grid: Alphabetical, Recently Added, Recently Aired (release date)
             controller.sort_mode = "Alphabetical"
@@ -946,6 +947,7 @@ class TestScanButtons:
             ]
             assert sorted(restored_titles) == ["Arrival (2016)", "Dune Collection"]
             assert view.collections_back_button.isHidden()
+            assert view.collection_poster_button.isHidden()
 
             # Group Collections checkbox is visible on Movie tab and toggles inline grouping
             assert not view.group_collections_checkbox.isHidden()
@@ -1308,6 +1310,66 @@ class TestOnSearchResultSelected:
                 if "Mark as Watched" in action.text():
                     action.trigger()
             mock_mark_movie.assert_called_once_with("Movie Title", True)
+
+
+def test_collection_poster_button_and_overrides(qtbot, tmp_path) -> None:
+    """Drilling into a collection shows Change Poster... and uses saved collection posters."""
+    tmdb_poster = tmp_path / "tmdb_collection.jpg"
+    custom_poster = tmp_path / "custom_collection.jpg"
+    tmdb_poster.write_bytes(b"tmdb")
+    custom_poster.write_bytes(b"custom")
+
+    controller = Controller()
+    controller.current_library_name = "Movies"
+    controller.current_tab_name = "Movies"
+    controller.cached_library_data = {
+        "Dune (2021)": {
+            "name": "Dune (2021)",
+            "poster_path": "/fallback.jpg",
+            "collection_name": "Dune Collection",
+            "custom_collections": [
+                {"id": "c1", "name": "Sci-Fi Picks", "poster_path": str(custom_poster)}
+            ],
+            "metrics": {"max_date_added": 100},
+            "year": "2021",
+            "watched": False,
+        }
+    }
+
+    with (
+        patch.dict(
+            config.libraries,
+            {"Movies": {"type": "movie", "group_collections_inline": True}},
+            clear=True,
+        ),
+        patch.object(
+            config,
+            "collection_posters",
+            {"dune collection": str(tmdb_poster)},
+            create=True,
+        ),
+    ):
+        view = LibraryGridView(controller)
+        qtbot.addWidget(view)
+
+        entries = {entry["name"]: entry for entry in view._build_collection_entries()}
+        assert entries["Dune Collection"]["poster_path"] == str(tmdb_poster)
+        assert entries["Sci-Fi Picks"]["poster_path"] == str(custom_poster)
+
+        view._active_collection_name = "Sci-Fi Picks"
+        view._active_collection_kind = "custom"
+        view.populate_grid()
+        assert not view.collection_poster_button.isHidden()
+
+        with patch(
+            "lan_streamer.ui_views.dialogs.poster_selector.PosterSelectorDialog"
+        ) as mock_dialog_cls:
+            view.collection_poster_button.click()
+            mock_dialog_cls.assert_called_once()
+            call_kwargs = mock_dialog_cls.call_args.kwargs
+            assert call_kwargs["media_name"] == "Sci-Fi Picks"
+            assert call_kwargs["media_kind"] == "collection"
+            assert callable(call_kwargs["on_poster_selected"])
 
 
 # ---------------------------------------------------------------------------

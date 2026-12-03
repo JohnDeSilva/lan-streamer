@@ -257,6 +257,7 @@ def _build_movie_dict(movie: Movie) -> dict[str, Any]:
                     {
                         "id": collection_item.collection.id,
                         "name": collection_item.collection.name,
+                        "poster_path": collection_item.collection.poster_path or "",
                         "sort_order": collection_item.sort_order,
                     }
                 )

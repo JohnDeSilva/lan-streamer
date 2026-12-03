@@ -46,6 +46,13 @@ def _download_posters_for_items(
             _register_target(
                 item_dictionary, "poster_path", item_dictionary.get("poster_path")
             )
+            for custom_entry in item_dictionary.get("custom_collections") or []:
+                if isinstance(custom_entry, dict):
+                    _register_target(
+                        custom_entry,
+                        "poster_path",
+                        custom_entry.get("poster_path"),
+                    )
         else:
             series_metadata_dict = item_dictionary.get("metadata", {})
             if isinstance(series_metadata_dict, dict):

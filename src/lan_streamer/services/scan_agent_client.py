@@ -1342,5 +1342,42 @@ class ScanAgentClient:
         data = response.json()
         return dict(data) if isinstance(data, dict) else {}
 
+    def upload_custom_collection_poster(
+        self,
+        agent_url: str,
+        collection_name: str,
+        image_path: str,
+        collection_id: int | None = None,
+        timeout: float = 15.0,
+    ) -> dict[str, Any]:
+        """Upload a local poster image for a custom collection on a remote agent."""
+        import base64
+
+        normalized_url = normalize_agent_url(agent_url)
+        target_endpoint = f"{normalized_url}/api/v1/collections/poster"
+        source_file = Path(image_path)
+        image_bytes = source_file.read_bytes()
+        payload: dict[str, Any] = {
+            "collection_name": collection_name,
+            "filename": source_file.name or "poster.jpg",
+            "image_base64": base64.b64encode(image_bytes).decode("ascii"),
+        }
+        if collection_id is not None:
+            payload["collection_id"] = int(collection_id)
+        try:
+            response = requests.put(
+                target_endpoint, json=payload, headers=self._headers, timeout=timeout
+            )
+        except requests.RequestException as error:
+            raise ScanAgentConnectionError(
+                f"Could not upload collection poster to '{agent_url}': {error}"
+            ) from error
+        if response.status_code != 200:
+            raise ScanAgentConnectionError(
+                f"Scan agent at '{agent_url}' returned HTTP {response.status_code}: {response.text}"
+            )
+        data = response.json()
+        return dict(data) if isinstance(data, dict) else {}
+
 
 scan_agent_client = ScanAgentClient()
