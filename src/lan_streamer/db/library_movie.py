@@ -37,6 +37,7 @@ def _apply_movie_fields(movie: Movie, movie_data: dict[str, Any]) -> bool:
         ("tmdb_name", "tmdb_name"),
         ("rating", "rating"),
         ("genre", "genre"),
+        ("collection_name", "collection_name"),
     ]:
         val = movie_data.get(key)
         if val and getattr(movie, attr) != val:
@@ -53,6 +54,7 @@ def _apply_movie_fields(movie: Movie, movie_data: dict[str, Any]) -> bool:
         ("date_added", "date_added", 0),
         ("runtime", "runtime", 0),
         ("year", "year", 0),
+        ("collection_identifier", "collection_identifier", None),
     ]:
         val = movie_data.get(key)
         if val:

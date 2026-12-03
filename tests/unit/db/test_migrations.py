@@ -653,3 +653,70 @@ def test_backfill_missing_air_date_migration(tmp_path) -> None:
 
     command.downgrade(alembic_cfg, "c4d5e6f7a8b9")
     engine.dispose()
+
+
+def test_add_movie_collection_fields_migration(tmp_path) -> None:
+    """Upgrade to c3325cfe693f adds collection columns without losing existing movies."""
+    db_path = tmp_path / "test_movie_collections.db"
+    alembic_cfg = Config("alembic.ini")
+    alembic_cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_path}")
+
+    command.upgrade(alembic_cfg, "07b371bb950f")
+
+    engine = sa.create_engine(f"sqlite:///{db_path}")
+    movie_id = b"movie_col_test01"
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO movies (id, library_name, name, tmdb_identifier, year) "
+                "VALUES (:id, 'Movies', 'Dune', '438631', 2021)"
+            ),
+            {"id": movie_id},
+        )
+
+    command.upgrade(alembic_cfg, "c3325cfe693f")
+
+    with engine.begin() as conn:
+        inspector = sa.inspect(conn)
+        movie_columns = {col["name"] for col in inspector.get_columns("movies")}
+        assert "collection_identifier" in movie_columns
+        assert "collection_name" in movie_columns
+
+        row = conn.execute(
+            sa.text(
+                "SELECT name, tmdb_identifier, year, collection_identifier, collection_name "
+                "FROM movies WHERE id = :id"
+            ),
+            {"id": movie_id},
+        ).fetchone()
+        assert row == ("Dune", "438631", 2021, None, None)
+
+        conn.execute(
+            sa.text(
+                "UPDATE movies SET collection_identifier = 726871, "
+                "collection_name = 'Dune Collection' WHERE id = :id"
+            ),
+            {"id": movie_id},
+        )
+        updated = conn.execute(
+            sa.text(
+                "SELECT collection_identifier, collection_name FROM movies WHERE id = :id"
+            ),
+            {"id": movie_id},
+        ).fetchone()
+        assert updated == (726871, "Dune Collection")
+
+    command.downgrade(alembic_cfg, "07b371bb950f")
+    with engine.connect() as conn:
+        inspector = sa.inspect(conn)
+        movie_columns = {col["name"] for col in inspector.get_columns("movies")}
+        assert "collection_identifier" not in movie_columns
+        assert "collection_name" not in movie_columns
+        assert (
+            conn.execute(
+                sa.text("SELECT name FROM movies WHERE id = :id"),
+                {"id": movie_id},
+            ).scalar()
+            == "Dune"
+        )
+    engine.dispose()

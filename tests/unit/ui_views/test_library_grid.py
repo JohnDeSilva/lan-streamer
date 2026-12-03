@@ -151,6 +151,15 @@ class TestPopulateLibraries:
         finally:
             config.enable_combined_view = False
 
+    def test_movie_collections_tab_included_when_enabled(self, grid_view) -> None:
+        view, _controller = grid_view
+        config.enable_collections_tab = True
+        try:
+            view.populate_libraries(["MovieLib"])
+            assert "Movie Collections" in view.library_names_list
+        finally:
+            config.enable_collections_tab = False
+
     def test_empty_library_list(self, grid_view) -> None:
         view, _controller = grid_view
         view.populate_libraries([])
@@ -171,6 +180,43 @@ class TestOnLibraryChanged:
             assert view.series_list_widget.isVisible()
             assert view.filter_watched_checkbox.isVisible()
             mock_select.assert_called_once_with("ShowLib")
+
+    def test_movie_collections_tab_loads_collections_only(self, grid_view) -> None:
+        view, controller = grid_view
+        view.show()
+        controller._config.libraries = {
+            "Movies": {"type": "movie", "paths": ["/movies"]},
+            "TV": {"type": "tv", "paths": ["/tv"]},
+        }
+        all_movies = {
+            "Dune (2021)": {
+                "name": "Dune (2021)",
+                "path": "/movies/Dune.mkv",
+                "tmdb_name": "Dune",
+                "year": 2021,
+                "collection_identifier": 726871,
+                "collection_name": "Dune Collection",
+                "_origin_libraries": ["Movies"],
+            },
+            "Standalone (2022)": {
+                "name": "Standalone (2022)",
+                "path": "/movies/Standalone.mkv",
+                "tmdb_name": "Standalone",
+                "year": 2022,
+                "_origin_libraries": ["Movies"],
+            },
+        }
+        with (
+            patch.object(controller._config, "load"),
+            patch.object(
+                controller, "_load_tab_library_data", return_value=all_movies
+            ) as mock_load,
+        ):
+            view.on_library_changed("Movie Collections")
+            mock_load.assert_called_once_with(["Movies"], trigger_remote_sync=True)
+            assert list(controller.cached_library_data.keys()) == ["Dune (2021)"]
+            assert view.series_list_widget.count() == 1
+            assert "Dune Collection" in view.series_list_widget.item(0).text()
 
     def test_combined_view_shows_combined_scroll(self, grid_view) -> None:
         view, controller = grid_view

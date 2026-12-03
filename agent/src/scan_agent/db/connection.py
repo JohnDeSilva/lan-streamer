@@ -140,6 +140,22 @@ def _migrate_columns_if_missing(engine: Engine) -> None:
                     "ALTER TABLE movies ADD COLUMN jellyfin_id VARCHAR"
                 )
                 logger.info("Migrated movies table: added jellyfin_id column")
+            if (
+                existing_movies_columns
+                and "collection_identifier" not in existing_movies_columns
+            ):
+                connection_instance.exec_driver_sql(
+                    "ALTER TABLE movies ADD COLUMN collection_identifier INTEGER"
+                )
+                logger.info("Migrated movies table: added collection_identifier column")
+            if (
+                existing_movies_columns
+                and "collection_name" not in existing_movies_columns
+            ):
+                connection_instance.exec_driver_sql(
+                    "ALTER TABLE movies ADD COLUMN collection_name VARCHAR"
+                )
+                logger.info("Migrated movies table: added collection_name column")
             if existing_movies_columns:
                 connection_instance.exec_driver_sql(
                     "UPDATE movies "

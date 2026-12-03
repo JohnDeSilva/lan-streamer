@@ -546,6 +546,79 @@ class TestResolveMovieJellyfinId:
         assert result == "kept_existing"
 
 
+class TestPopulateMovieCollectionMetadata:
+    def test_populates_collection_from_full_tmdb_movie(self) -> None:
+        from lan_streamer.services.metadata_movie import (
+            _apply_tmdb_movie_data,
+            _build_movie_metadata_defaults,
+        )
+
+        metadata = _build_movie_metadata_defaults()
+        full_tmdb_movie = {
+            "id": 438631,
+            "title": "Dune",
+            "overview": "Paul Atreides...",
+            "release_date": "2021-09-15",
+            "runtime": 155,
+            "vote_average": 7.8,
+            "genres": [{"name": "Science Fiction"}],
+            "belongs_to_collection": {
+                "id": 726871,
+                "name": "Dune Collection",
+            },
+        }
+        with patch(
+            "lan_streamer.services.metadata_movie._resolve_movie_poster",
+            return_value="/posters/dune.jpg",
+        ):
+            _apply_tmdb_movie_data(
+                metadata, full_tmdb_movie, existing_movie_data=None, offline=True
+            )
+
+        assert metadata["collection_identifier"] == 726871
+        assert metadata["collection_name"] == "Dune Collection"
+
+    def test_fetches_full_movie_when_collection_missing_online(self) -> None:
+        from lan_streamer.services.metadata_movie import (
+            _apply_tmdb_movie_data,
+            _build_movie_metadata_defaults,
+        )
+
+        metadata = _build_movie_metadata_defaults()
+        stub_tmdb_movie = {
+            "id": 120,
+            "title": "The Fellowship of the Ring",
+            "release_date": "2001-12-18",
+            "runtime": 178,
+        }
+        full_tmdb_movie = {
+            **stub_tmdb_movie,
+            "vote_average": 8.4,
+            "genres": [{"name": "Adventure"}],
+            "belongs_to_collection": {
+                "id": 119,
+                "name": "The Lord of the Rings Collection",
+            },
+        }
+        with (
+            patch(
+                "lan_streamer.services.metadata_movie._resolve_movie_poster",
+                return_value="",
+            ),
+            patch(
+                "lan_streamer.services.metadata_movie.tmdb_client.get_movie_by_id",
+                return_value=full_tmdb_movie,
+            ) as mock_get_movie,
+        ):
+            _apply_tmdb_movie_data(
+                metadata, stub_tmdb_movie, existing_movie_data=None, offline=False
+            )
+
+        mock_get_movie.assert_called_once_with("120")
+        assert metadata["collection_identifier"] == 119
+        assert metadata["collection_name"] == "The Lord of the Rings Collection"
+
+
 # ---------------------------------------------------------------------------
 # scanner/metadata.py - _build_existing_episodes_index
 # ---------------------------------------------------------------------------

@@ -397,6 +397,28 @@ class TMDBClient:
             logger.exception(f"TMDB get_movie_by_id({tmdb_identifier}) failed")
             return None
 
+    def get_collection_details(self, collection_identifier: str | int) -> dict | None:
+        """Fetch full TMDB collection details (name, overview, parts) by ID."""
+        if not self.is_configured():
+            return None
+        logger.info(
+            "Requesting TMDB collection details for ID '%s'", collection_identifier
+        )
+        try:
+            response = self._make_request(
+                "GET",
+                f"{TMDB_BASE_URL}/collection/{collection_identifier}",
+                params=self._params(),
+                timeout=10,
+            )
+            response.raise_for_status()
+            return response.json()
+        except Exception:
+            logger.exception(
+                "TMDB get_collection_details(%s) failed", collection_identifier
+            )
+            return None
+
     def get_seasons(self, tmdb_identifier: str | int) -> list:
         """Returns season list for a series (from the series detail response)."""
         data = self.get_series_by_id(tmdb_identifier)
