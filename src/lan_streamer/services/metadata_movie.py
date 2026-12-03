@@ -34,6 +34,14 @@ def _build_movie_metadata_defaults() -> dict[str, Any]:
         "year": 0,
         "collection_identifier": None,
         "collection_name": "",
+        "imdb_identifier": "",
+        "origin_country": "",
+        "status": "",
+        "budget": 0,
+        "revenue": 0,
+        "content_rating": "",
+        "recommendations": [],
+        "similar_movies": [],
     }
 
 
@@ -168,20 +176,26 @@ def _apply_tmdb_movie_data(
         tmdb_movie, tmdb_id, existing_movie_data, offline
     )
 
-    # Fetch full details for runtime / rating / genre / collection when absent
+    # Fetch full details for runtime / rating / genre / collection / extended fields
     if (
-        "runtime" not in tmdb_movie or "belongs_to_collection" not in tmdb_movie
+        "runtime" not in tmdb_movie
+        or "genres" not in tmdb_movie
+        or "belongs_to_collection" not in tmdb_movie
+        or "release_dates" not in tmdb_movie
     ) and not offline:
         full = tmdb_client.get_movie_by_id(tmdb_id)
         if full:
             tmdb_movie = full
 
-    movie_metadata["runtime"] = tmdb_movie.get("runtime", 0)
-    movie_metadata["rating"] = str(tmdb_movie.get("vote_average", ""))
-    genres = tmdb_movie.get("genres", [])
-    movie_metadata["genre"] = (
-        ", ".join([genre.get("name", "") for genre in genres]) if genres else ""
-    )
+    if "runtime" in tmdb_movie or not movie_metadata.get("runtime"):
+        movie_metadata["runtime"] = tmdb_movie.get("runtime", 0)
+    if "vote_average" in tmdb_movie or not movie_metadata.get("rating"):
+        movie_metadata["rating"] = str(tmdb_movie.get("vote_average", ""))
+    if "genres" in tmdb_movie:
+        genres = tmdb_movie.get("genres", [])
+        movie_metadata["genre"] = (
+            ", ".join([genre.get("name", "") for genre in genres]) if genres else ""
+        )
     belongs_to_collection = tmdb_movie.get("belongs_to_collection")
     if isinstance(belongs_to_collection, dict):
         movie_metadata["collection_identifier"] = belongs_to_collection.get("id")
@@ -189,3 +203,82 @@ def _apply_tmdb_movie_data(
     elif "belongs_to_collection" in tmdb_movie:
         movie_metadata["collection_identifier"] = None
         movie_metadata["collection_name"] = ""
+
+    if "imdb_id" in tmdb_movie:
+        movie_metadata["imdb_identifier"] = str(tmdb_movie.get("imdb_id") or "")
+    if "origin_country" in tmdb_movie:
+        origin_countries = tmdb_movie.get("origin_country") or []
+        if isinstance(origin_countries, list):
+            movie_metadata["origin_country"] = ", ".join(
+                str(country) for country in origin_countries if country
+            )
+    if "status" in tmdb_movie:
+        movie_metadata["status"] = str(tmdb_movie.get("status") or "")
+    if "budget" in tmdb_movie:
+        movie_metadata["budget"] = int(tmdb_movie.get("budget") or 0)
+    if "revenue" in tmdb_movie:
+        movie_metadata["revenue"] = int(tmdb_movie.get("revenue") or 0)
+    if "release_dates" in tmdb_movie:
+        movie_metadata["content_rating"] = _extract_content_rating(
+            tmdb_movie.get("release_dates")
+        )
+    if "recommendations" in tmdb_movie:
+        movie_metadata["recommendations"] = _extract_related_movie_summaries(
+            tmdb_movie.get("recommendations")
+        )
+    if "similar" in tmdb_movie:
+        movie_metadata["similar_movies"] = _extract_related_movie_summaries(
+            tmdb_movie.get("similar")
+        )
+
+
+def _extract_content_rating(release_dates_payload: Any) -> str:
+    """Extract US (or first available) certification from TMDB release_dates."""
+    if not isinstance(release_dates_payload, dict):
+        return ""
+    results = release_dates_payload.get("results") or []
+    if not isinstance(results, list):
+        return ""
+
+    fallback_certification = ""
+    for country_entry in results:
+        if not isinstance(country_entry, dict):
+            continue
+        country_code = str(country_entry.get("iso_3166_1") or "").upper()
+        for release_item in country_entry.get("release_dates") or []:
+            if not isinstance(release_item, dict):
+                continue
+            certification = str(release_item.get("certification") or "").strip()
+            if not certification:
+                continue
+            if country_code == "US":
+                return certification
+            if not fallback_certification:
+                fallback_certification = certification
+    return fallback_certification
+
+
+def _extract_related_movie_summaries(
+    related_payload: Any, limit: int = 12
+) -> list[dict[str, Any]]:
+    """Extract compact movie summaries from TMDB recommendations/similar payloads."""
+    if not isinstance(related_payload, dict):
+        return []
+    raw_results = related_payload.get("results") or []
+    if not isinstance(raw_results, list):
+        return []
+
+    summaries: list[dict[str, Any]] = []
+    for entry in raw_results[:limit]:
+        if not isinstance(entry, dict) or not entry.get("id"):
+            continue
+        summaries.append(
+            {
+                "id": entry.get("id"),
+                "title": str(entry.get("title") or ""),
+                "release_date": str(entry.get("release_date") or ""),
+                "poster_path": str(entry.get("poster_path") or ""),
+                "vote_average": entry.get("vote_average"),
+            }
+        )
+    return summaries

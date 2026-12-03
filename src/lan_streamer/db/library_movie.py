@@ -2,7 +2,6 @@
 Movie library persistence functions — load, save, and cleanup of Movie records.
 """
 
-import json
 import logging
 import time
 from pathlib import Path
@@ -43,6 +42,10 @@ def _apply_movie_fields(movie: Movie, movie_data: dict[str, Any]) -> bool:
         ("rating", "rating"),
         ("genre", "genre"),
         ("collection_name", "collection_name"),
+        ("imdb_identifier", "imdb_identifier"),
+        ("origin_country", "origin_country"),
+        ("status", "status"),
+        ("content_rating", "content_rating"),
     ]:
         val = movie_data.get(key)
         if val and getattr(movie, attr) != val:
@@ -59,6 +62,8 @@ def _apply_movie_fields(movie: Movie, movie_data: dict[str, Any]) -> bool:
         ("date_added", "date_added", 0),
         ("runtime", "runtime", 0),
         ("year", "year", 0),
+        ("budget", "budget", 0),
+        ("revenue", "revenue", 0),
         ("collection_identifier", "collection_identifier", None),
     ]:
         val = movie_data.get(key)
@@ -67,6 +72,18 @@ def _apply_movie_fields(movie: Movie, movie_data: dict[str, Any]) -> bool:
                 val = int(val)
             if getattr(movie, attr) != val:
                 setattr(movie, attr, val)
+                changed = True
+
+    for attr, key in [
+        ("recommendations_json", "recommendations"),
+        ("similar_movies_json", "similar_movies"),
+    ]:
+        if key in movie_data and isinstance(movie_data[key], list):
+            import json
+
+            serialized = json.dumps(movie_data[key])
+            if getattr(movie, attr) != serialized:
+                setattr(movie, attr, serialized)
                 changed = True
 
     if "myanimelist_anime_id" in movie_data:

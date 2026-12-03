@@ -494,6 +494,14 @@ class Movie(CompatibilityMixin, Base):
     year: Mapped[int | None] = mapped_column(Integer)
     collection_identifier: Mapped[int | None] = mapped_column(Integer)
     collection_name: Mapped[str | None] = mapped_column(String)
+    imdb_identifier: Mapped[str | None] = mapped_column(String)
+    origin_country: Mapped[str | None] = mapped_column(String)
+    status: Mapped[str | None] = mapped_column(String)
+    budget: Mapped[int | None] = mapped_column(Integer)
+    revenue: Mapped[int | None] = mapped_column(Integer)
+    content_rating: Mapped[str | None] = mapped_column(String)
+    recommendations_json: Mapped[str | None] = mapped_column(String)
+    similar_movies_json: Mapped[str | None] = mapped_column(String)
     default_path: Mapped[str | None] = mapped_column(String)
 
     media_files: Mapped[list[MediaFile]] = relationship(

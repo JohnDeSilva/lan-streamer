@@ -382,13 +382,15 @@ class TMDBClient:
             return None
 
     def get_movie_by_id(self, tmdb_identifier: str | int) -> dict | None:
-        """Fetches full movie details from TMDB."""
+        """Fetches full movie details (with release dates, recommendations, similar) from TMDB."""
         logger.info(f"Requesting TMDB movie details for ID '{tmdb_identifier}'")
         try:
             resp = self._make_request(
                 "GET",
                 f"{TMDB_BASE_URL}/movie/{tmdb_identifier}",
-                params=self._params(),
+                params=self._params(
+                    {"append_to_response": "release_dates,recommendations,similar"}
+                ),
                 timeout=10,
             )
             resp.raise_for_status()
@@ -671,11 +673,11 @@ class TMDBClient:
             return {}
 
     def download_and_cache_profile(self, profile_path: str, tmdb_id: int) -> str:
-        """Download a person profile image and cache it locally."""
+        """Download a person profile image and cache it locally with other images."""
         if not profile_path:
             return ""
         cache_key = f"tmdb_person_{tmdb_id}"
-        person_cache = PERSON_CACHE_DIR
+        person_cache = self._effective_cache_dir
         person_cache.mkdir(parents=True, exist_ok=True)
         for existing in person_cache.glob(f"{cache_key}.*"):
             if existing.is_file():
