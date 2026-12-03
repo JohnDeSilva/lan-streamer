@@ -483,7 +483,7 @@ def test_movie_detail_shows_collection_instead_of_similar_movies(qtbot: Any) -> 
     ):
         view.populate_movie_details("Dune (2021)")
 
-    assert view._related_header.text() == "Collection"
+    assert view._related_header.text() == "Dune Collection"
     assert view._related_grid.count() == 1
 
     # 2. With TMDB collection details including an unowned part: shows owned + unowned
@@ -503,7 +503,7 @@ def test_movie_detail_shows_collection_instead_of_similar_movies(qtbot: Any) -> 
     ):
         view.populate_movie_details("Dune (2021)")
 
-    assert view._related_header.text() == "Collection"
+    assert view._related_header.text() == "Dune Collection"
     assert view._related_grid.count() == 2
 
 
@@ -539,8 +539,71 @@ def test_movie_detail_shows_custom_collection_when_no_tmdb_collection(
     qtbot.addWidget(view)
     view.populate_movie_details("Heat (1995)")
 
-    assert view._related_header.text() == "Collection"
+    assert view._related_header.text() == "4K Favorites"
     assert view._related_grid.count() == 1
+
+
+def test_movie_detail_displays_multiple_collections(qtbot: Any) -> None:
+    """Movies in both TMDB and multiple custom collections render a named strip for each."""
+    controller = Controller()
+    controller.cached_library_data = {
+        "Heat (1995)": {
+            "name": "Heat (1995)",
+            "path": "/movies/Heat.mkv",
+            "tmdb_name": "Heat",
+            "tmdb_identifier": "949",
+            "collection_identifier": 100,
+            "collection_name": "Crime Saga",
+            "year": 1995,
+            "custom_collections": [
+                {"id": "c1", "name": "4K Favorites", "sort_order": 0},
+                {"id": "c2", "name": "Heist Night", "sort_order": 0},
+            ],
+        },
+        "Heat 2 (2026)": {
+            "name": "Heat 2 (2026)",
+            "path": "/movies/Heat2.mkv",
+            "tmdb_name": "Heat 2",
+            "tmdb_identifier": "950",
+            "collection_identifier": 100,
+            "collection_name": "Crime Saga",
+            "year": 2026,
+        },
+        "Collateral (2004)": {
+            "name": "Collateral (2004)",
+            "path": "/movies/Collateral.mkv",
+            "tmdb_name": "Collateral",
+            "year": 2004,
+            "custom_collections": [
+                {"id": "c1", "name": "4K Favorites", "sort_order": 1},
+            ],
+        },
+        "Thief (1981)": {
+            "name": "Thief (1981)",
+            "path": "/movies/Thief.mkv",
+            "tmdb_name": "Thief",
+            "year": 1981,
+            "custom_collections": [
+                {"id": "c2", "name": "Heist Night", "sort_order": 1},
+            ],
+        },
+    }
+
+    view = MovieDetailView(controller)
+    qtbot.addWidget(view)
+    with patch(
+        "lan_streamer.providers.tmdb.tmdb_client.get_collection_details",
+        return_value=None,
+    ):
+        view.populate_movie_details("Heat (1995)")
+
+    assert view._related_header.text() == "Crime Saga"
+    assert view._related_grid.count() == 1
+    assert view._extra_collections_layout.count() == 4
+    extra_headers = [
+        view._extra_collections_layout.itemAt(i).widget().text() for i in (0, 2)
+    ]
+    assert extra_headers == ["4K Favorites", "Heist Night"]
 
 
 def test_movie_detail_displays_extended_tmdb_fields_and_imdb_link(
