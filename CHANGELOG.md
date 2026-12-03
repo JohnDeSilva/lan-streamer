@@ -1,3 +1,10 @@
+## v0.70.0rc0-1 (2026-12-03)
+
+### Fix
+
+- **agent**: Resolve mypy type errors in repository
+- **agent**: Guard missing credits methods on TMDB clients during metadata match
+
 ## v0.70.0rc0 (2026-12-03)
 
 ### Feat
