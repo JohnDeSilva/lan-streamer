@@ -877,6 +877,15 @@ class TestScanButtons:
         ]
         assert len(scan_buttons) == 0
 
+    def test_watch_history_buttons_removed_from_library_tabs(self, grid_view) -> None:
+        view, _controller = grid_view
+        watch_history_buttons = [
+            button
+            for button in view.findChildren(QPushButton)
+            if "Watch History" in button.text()
+        ]
+        assert len(watch_history_buttons) == 0
+
 
 # ---------------------------------------------------------------------------
 # Fixtures re-use

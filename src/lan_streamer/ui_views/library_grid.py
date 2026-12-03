@@ -116,14 +116,6 @@ class LibraryGridView(QWidget):
         actions_toolbar_layout.setContentsMargins(0, 0, 0, 0)
         actions_toolbar_layout.setSpacing(10)
 
-        pull_history_button: QPushButton = QPushButton("Pull Watch History")
-        pull_history_button.clicked.connect(self.controller.trigger_jellyfin_pull)
-        actions_toolbar_layout.addWidget(pull_history_button)
-
-        push_history_button: QPushButton = QPushButton("Push Watch History")
-        push_history_button.clicked.connect(self.controller.trigger_jellyfin_push)
-        actions_toolbar_layout.addWidget(push_history_button)
-
         self.collections_back_button: QPushButton = QPushButton("← All Collections")
         self.collections_back_button.clicked.connect(self._on_collections_back_clicked)
         self.collections_back_button.setVisible(False)
