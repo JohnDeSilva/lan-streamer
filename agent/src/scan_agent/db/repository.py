@@ -578,6 +578,10 @@ def _apply_movie_fields(
     if movie_data.get("jellyfin_id") is not None:
         movie.jellyfin_id = str(movie_data.get("jellyfin_id"))
     movie.year = movie_data.get("year")
+    if "collection_identifier" in movie_data:
+        movie.collection_identifier = movie_data.get("collection_identifier")
+    if "collection_name" in movie_data:
+        movie.collection_name = movie_data.get("collection_name") or None
     movie.runtime_seconds = movie_data.get("runtime") or movie_data.get("file_runtime")
     movie_path = movie_data.get("path")
     movie.path = movie_path
@@ -1573,6 +1577,8 @@ def _movie_to_scanner_dict(movie: Movie) -> dict[str, Any]:
         "rating": None,
         "genre": None,
         "year": movie.year,
+        "collection_identifier": movie.collection_identifier,
+        "collection_name": movie.collection_name or "",
         "watched": movie.watched,
         "last_played_position": movie.resume_position_seconds,
         "last_played_at": movie.last_played_at,

@@ -1135,3 +1135,21 @@ def test_download_and_cache_profile_cached(tmdb, tmp_path) -> None:
 def test_download_and_cache_image_empty_path(tmdb) -> None:
     """download_and_cache_image returns empty string for empty path."""
     assert tmdb.download_and_cache_image("", "w500") == ""
+
+
+def test_get_collection_details_success_and_error(tmdb, mock_session) -> None:
+    """get_collection_details fetches /collection/{id} and handles errors."""
+    mock_response = MagicMock()
+    mock_response.json.return_value = {
+        "id": 119,
+        "name": "The Lord of the Rings Collection",
+        "parts": [{"id": 120}, {"id": 121}, {"id": 122}],
+    }
+    mock_session.request.return_value = mock_response
+
+    details = tmdb.get_collection_details(119)
+    assert details is not None
+    assert details["name"] == "The Lord of the Rings Collection"
+
+    mock_session.request.side_effect = requests.RequestException("network error")
+    assert tmdb.get_collection_details(119) is None

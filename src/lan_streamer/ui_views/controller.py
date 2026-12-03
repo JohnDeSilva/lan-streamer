@@ -398,6 +398,41 @@ class Controller(QObject):
         self.status_changed.emit("Library loaded successfully.")
         self.library_loaded.emit()
 
+    def load_movie_collections_tab(self, reset_selection: bool = True) -> None:
+        """Load all movies belonging to a TMDB collection across movie libraries."""
+        logger.info("Controller loading Movie Collections tab")
+        self._config.load()
+        self.current_tab_name = "Movie Collections"
+        self.current_library_name = "Movie Collections"
+        self.status_changed.emit("Loading movie collections...")
+
+        movie_library_names = [
+            library_name
+            for library_name, library_info in self._config.libraries.items()
+            if isinstance(library_info, dict) and library_info.get("type") == "movie"
+        ]
+        all_movies_data = (
+            self._load_tab_library_data(movie_library_names, trigger_remote_sync=True)
+            if movie_library_names
+            else {}
+        )
+        self.cached_library_data = {
+            movie_name: movie_data
+            for movie_name, movie_data in all_movies_data.items()
+            if isinstance(movie_data, dict)
+            and (
+                movie_data.get("collection_identifier")
+                or str(movie_data.get("collection_name") or "").strip()
+            )
+        }
+        self._cache_series_metrics()
+
+        if reset_selection:
+            self.selected_series_name = ""
+
+        self.status_changed.emit("Movie collections loaded successfully.")
+        self.library_loaded.emit()
+
     def _is_pure_remote_library(self, library_name: str | None) -> bool:
         """Return True when *library_name* is a pure remote scan-agent library."""
         if not library_name:

@@ -306,6 +306,8 @@ class LibraryGridView(QWidget):
         self.library_names_list = []
         if config.enable_combined_view:
             self.library_names_list.append("Combined View")
+        if config.enable_collections_tab:
+            self.library_names_list.append("Movie Collections")
         self.library_names_list.extend(tabs_to_display)
 
         for name in self.library_names_list:
@@ -412,7 +414,9 @@ class LibraryGridView(QWidget):
             self.sort_order_container.setVisible(True)
             self.filter_watched_checkbox.setVisible(True)
             self.combined_scroll_area.setVisible(False)
-            if library_name:
+            if library_name == "Movie Collections":
+                self.controller.load_movie_collections_tab()
+            elif library_name:
                 self.controller.select_library(library_name)
 
     @Slot()
@@ -531,6 +535,9 @@ class LibraryGridView(QWidget):
                     "last_played_at": last_played_at,
                     "is_fully_watched": is_fully_watched,
                     "is_next_up_candidate": is_next_up_candidate,
+                    "collection_name": str(
+                        metadata_dictionary.get("collection_name") or ""
+                    ),
                 }
             )
         return series_entries
@@ -591,8 +598,16 @@ class LibraryGridView(QWidget):
 
             if is_movie:
                 status_string: str = "Watched" if watched_count > 0 else "Unwatched"
-                display_label: str = f"{series_title}\n({status_string})"
-                tooltip_text: str = status_string
+                collection_name = str(entry_record.get("collection_name") or "").strip()
+                if (
+                    self.controller.current_tab_name == "Movie Collections"
+                    and collection_name
+                ):
+                    display_label: str = f"{series_title}\n({collection_name})"
+                    tooltip_text: str = f"{collection_name} • {status_string}"
+                else:
+                    display_label = f"{series_title}\n({status_string})"
+                    tooltip_text = status_string
             else:
                 unwatched: int = total_count - watched_count
                 display_label: str = f"{series_title}\n({watched_count}/{total_count})"

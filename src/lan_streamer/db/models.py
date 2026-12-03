@@ -492,6 +492,8 @@ class Movie(CompatibilityMixin, Base):
     rating: Mapped[str | None] = mapped_column(String)
     genre: Mapped[str | None] = mapped_column(String)
     year: Mapped[int | None] = mapped_column(Integer)
+    collection_identifier: Mapped[int | None] = mapped_column(Integer)
+    collection_name: Mapped[str | None] = mapped_column(String)
     default_path: Mapped[str | None] = mapped_column(String)
 
     media_files: Mapped[list[MediaFile]] = relationship(
