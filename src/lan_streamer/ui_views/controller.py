@@ -3853,6 +3853,9 @@ class Controller(QObject):
                 self._db.save_library(
                     self.current_library_name, self.cached_library_data
                 )
+            self._schedule_cast_and_images_refresh(
+                self.current_library_name, series_name, is_movie
+            )
 
         self.status_changed.emit(
             f"Successfully applied metadata match to '{series_name}'."
@@ -3863,6 +3866,74 @@ class Controller(QObject):
                 self.movie_selected.emit(series_name)
             else:
                 self.series_selected.emit(series_name)
+
+    def _schedule_cast_and_images_refresh(
+        self, library_name: str, item_name: str, is_movie: bool
+    ) -> None:
+        """Fetch and store TMDB credits and images off-thread after a local metadata match."""
+
+        def _refresh() -> None:
+            from sqlalchemy import select
+
+            from lan_streamer.db.connection import get_session
+            from lan_streamer.db.models import (
+                Movie,
+                MovieLibrary,
+                Series,
+                SeriesLibrary,
+            )
+            from lan_streamer.services import metadata_cast, metadata_images
+
+            record: Movie | Series | None = None
+            with get_session() as session:
+                if is_movie:
+                    record = session.scalars(
+                        select(Movie)
+                        .join(Movie.libraries, isouter=True)
+                        .where(
+                            (Movie.library_name == library_name)
+                            | (MovieLibrary.library_name == library_name),
+                            Movie.name == item_name,
+                        )
+                    ).first()
+                else:
+                    record = session.scalars(
+                        select(Series)
+                        .join(Series.libraries, isouter=True)
+                        .where(
+                            (Series.library_name == library_name)
+                            | (SeriesLibrary.library_name == library_name),
+                            Series.name == item_name,
+                        )
+                    ).first()
+                if record is None or not record.tmdb_identifier:
+                    return
+                try:
+                    tmdb_id = int(record.tmdb_identifier)
+                except TypeError, ValueError:
+                    return
+                record_id = record.id
+
+            if is_movie:
+                metadata_cast.fetch_and_store_movie_credits(record_id, tmdb_id)
+                metadata_images.fetch_and_store_movie_images(record_id, tmdb_id)
+            else:
+                metadata_cast.fetch_and_store_series_credits(record_id, tmdb_id)
+                metadata_images.fetch_and_store_series_images(record_id, tmdb_id)
+
+        async def _run_refresh() -> None:
+            from lan_streamer.system.async_utils import run_in_executor
+
+            await run_in_executor(_refresh)
+
+        try:
+            asyncio.get_running_loop()
+            self.async_task_manager.create_task(
+                _run_refresh(),
+                name=f"refresh_cast_{uuid.uuid4().hex}",
+            )
+        except RuntimeError:
+            pass
 
     def apply_jellyfin_watch_match(
         self, series_name: str, match_dictionary: dict[str, Any]
@@ -4029,9 +4100,27 @@ class Controller(QObject):
 
         library_config = self._config.libraries.get(self.current_library_name, {})
         library_type = library_config.get("type", "tv")
+        is_movie = library_type == "movie"
         root_directories = library_config.get("paths", [])
 
         self.status_changed.emit(f"Refreshing metadata for '{series_name}'...")
+
+        if self._is_pure_remote_library(self.current_library_name):
+            self._trigger_remote_item_refresh(
+                self.current_library_name, series_name, library_config, is_movie
+            )
+            return
+
+        from lan_streamer.system.config import get_library_sources
+
+        has_agent_sources = any(
+            source_entry.get("type") == "agent" and source_entry.get("agent_url")
+            for source_entry in get_library_sources(library_config)
+        )
+        if has_agent_sources:
+            self._trigger_remote_item_refresh(
+                self.current_library_name, series_name, library_config, is_movie
+            )
 
         from lan_streamer.backend import RefreshSeriesWorker
 
@@ -4047,6 +4136,61 @@ class Controller(QObject):
             finished=self._on_refresh_finished,
             error=self._on_worker_error,
         )
+
+    def _trigger_remote_item_refresh(
+        self,
+        library_name: str,
+        item_name: str,
+        library_config: dict[str, Any],
+        is_movie: bool,
+    ) -> None:
+        """Dispatch a single-item TMDB refresh (or fallback scan) to remote agents."""
+        item_record = self.cached_library_data.get(item_name, {})
+        target_dict = item_record if is_movie else item_record.get("metadata", {})
+        has_tmdb_id = bool(
+            isinstance(target_dict, dict) and target_dict.get("tmdb_identifier")
+        )
+
+        def _dispatch() -> None:
+            if has_tmdb_id:
+                self._dispatch_metadata_match_to_agents(item_name, {}, is_movie)
+                return
+
+            from lan_streamer.services.scan_agent_client import scan_agent_client
+            from lan_streamer.system.config import get_library_sources
+
+            for source_entry in get_library_sources(library_config):
+                if source_entry.get("type") != "agent":
+                    continue
+                agent_url = str(source_entry.get("agent_url") or "").strip()
+                source_id = str(
+                    source_entry.get("source_identifier")
+                    or source_entry.get("source_id")
+                    or library_name
+                ).strip()
+                if agent_url and source_id:
+                    scan_agent_client.trigger_agent_scan(
+                        agent_url, library_identifier=source_id, force_refresh=True
+                    )
+
+        async def _run_remote_refresh() -> None:
+            from lan_streamer.system.async_utils import run_in_executor
+
+            await run_in_executor(_dispatch)
+            self.status_changed.emit(
+                f"Remote metadata refresh triggered for '{item_name}'."
+            )
+            self._queue_remote_sync(library_name)
+
+        try:
+            asyncio.get_running_loop()
+            self.async_task_manager.create_task(
+                _run_remote_refresh(),
+                name=f"remote_refresh_{uuid.uuid4().hex}",
+            )
+        except RuntimeError:
+            _dispatch()
+            self._queue_remote_sync(library_name)
 
     def _on_refresh_finished(self, updated_library: dict[str, Any]) -> None:
         refresh_worker = self.worker_manager.refresh.instance

@@ -28,6 +28,7 @@ from scan_agent.db.repository import (
     list_subtitles,
     set_movie_metadata_match,
     set_series_metadata_match,
+    sync_media_cast_from_tmdb_credits,
 )
 
 if TYPE_CHECKING:
@@ -170,6 +171,13 @@ def metadata_match(
         raise HTTPException(status_code=400, detail="media_type must be series/movie")
     if result is None:
         raise HTTPException(status_code=404, detail="Unknown media identifier")
+    _sync_matched_media_cast(
+        session=session,
+        client=client,
+        media_type=resolved_media_type,
+        media_identifier=media_identifier,
+        tmdb_identifier=payload.tmdb_identifier,
+    )
     event_payload: dict[str, Any] = {
         "media_type": resolved_media_type,
         "media_identifier": media_identifier,
@@ -186,6 +194,56 @@ def metadata_match(
         "rescan_required": False,
         "media": result,
     }
+
+
+def _sync_matched_media_cast(
+    *,
+    session: Session,
+    client: Any,
+    media_type: str,
+    media_identifier: int,
+    tmdb_identifier: str | int,
+) -> None:
+    """Fetch TMDB credits and store ``people`` / ``media_cast`` on metadata match."""
+    try:
+        numeric_tmdb_id = int(tmdb_identifier)
+        credits_data = (
+            client.get_movie_credits(numeric_tmdb_id)
+            if media_type == "movie"
+            else client.get_series_credits(numeric_tmdb_id)
+        )
+        if not credits_data:
+            return
+
+        def _download_profile(profile_path: str, person_tmdb_id: int | None) -> str:
+            if person_tmdb_id is None:
+                return ""
+            return str(
+                client.download_and_cache_profile(profile_path, person_tmdb_id) or ""
+            )
+
+        if media_type == "movie":
+            sync_media_cast_from_tmdb_credits(
+                session,
+                credits_data,
+                movie_id=media_identifier,
+                profile_downloader=_download_profile,
+            )
+        else:
+            sync_media_cast_from_tmdb_credits(
+                session,
+                credits_data,
+                series_id=media_identifier,
+                profile_downloader=_download_profile,
+            )
+    except (OSError, RuntimeError, ValueError, TypeError) as error:
+        logger.warning(
+            "Failed refreshing cast on metadata match for %s id=%s (tmdb=%s): %s",
+            media_type,
+            media_identifier,
+            tmdb_identifier,
+            error,
+        )
 
 
 @metadata_router.post(
