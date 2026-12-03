@@ -161,3 +161,67 @@ def test_agent_orchestrator_populate_missing_cast(tmp_path: Path) -> None:
         assert loaded["Arrival (2016)"]["cast"][0]["profile_path"] == str(
             tmp_path / "aa.jpg"
         )
+
+
+def test_agent_metadata_match_refreshes_cast(tmp_path: Path) -> None:
+    from unittest.mock import MagicMock
+
+    from fastapi.testclient import TestClient
+
+    from scan_agent.api.main import create_app
+
+    agent_config = AgentConfig(data_directory=tmp_path)
+    engine = create_engine(f"sqlite:///{tmp_path / 'agent_match_cast.db'}")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as session:
+        lib = Library(name="Movies", media_type="movie", root_path="/movies")
+        session.add(lib)
+        session.flush()
+        movie = Movie(
+            library_id=lib.id,
+            folder_name="Heat (1995)",
+            name="Heat",
+            path="/movies/Heat (1995)/Heat.mkv",
+        )
+        session.add(movie)
+        session.commit()
+        movie_id = movie.id
+
+    app = create_app(agent_config=agent_config, engine=engine)
+    client = TestClient(app)
+
+    mock_tmdb = MagicMock()
+    mock_tmdb.is_configured.return_value = True
+    mock_tmdb.get_movie_by_id.return_value = {
+        "id": 949,
+        "title": "Heat",
+        "overview": "Master criminal.",
+        "release_date": "1995-12-15",
+    }
+    mock_tmdb.get_movie_credits.return_value = {
+        "cast": [
+            {
+                "id": 1158,
+                "name": "Al Pacino",
+                "character": "Lt. Vincent Hanna",
+                "profile_path": "/ap.jpg",
+                "order": 0,
+                "credit_id": "c_ap",
+            }
+        ],
+        "crew": [],
+    }
+    mock_tmdb.download_and_cache_profile.return_value = str(tmp_path / "ap.jpg")
+
+    with patch("scan_agent.api.routes_services._tmdb_client", return_value=mock_tmdb):
+        resp = client.post(
+            f"/api/v1/services/metadata/movie/{movie_id}/match",
+            json={"tmdb_identifier": "949"},
+        )
+    assert resp.status_code == 202
+
+    with Session(engine) as session:
+        loaded = load_library_dict(session, "Movies")
+        assert loaded["Heat (1995)"]["cast"][0]["name"] == "Al Pacino"
+        assert loaded["Heat (1995)"]["cast"][0]["character"] == "Lt. Vincent Hanna"
