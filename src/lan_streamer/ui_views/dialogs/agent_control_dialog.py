@@ -765,6 +765,28 @@ class AgentControlDialog(QDialog):
 
         layout.addWidget(subtitles_group)
 
+        # Jellyfin Group
+        jellyfin_group = QGroupBox("Jellyfin Integration")
+        jellyfin_layout = QFormLayout(jellyfin_group)
+
+        self.jellyfin_url_input = QLineEdit()
+        self.jellyfin_url_input.setPlaceholderText("e.g. http://192.168.1.50:8096")
+        jellyfin_layout.addRow("Server URL:", self.jellyfin_url_input)
+
+        self.jellyfin_api_key_input = QLineEdit()
+        self.jellyfin_api_key_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.jellyfin_api_key_input.setPlaceholderText("Leave blank to keep unchanged")
+        jellyfin_key_layout = QHBoxLayout()
+        jellyfin_key_layout.addWidget(self.jellyfin_api_key_input, 1)
+        self.clear_jellyfin_api_key_checkbox = QCheckBox("Clear API Key")
+        self.clear_jellyfin_api_key_checkbox.toggled.connect(
+            self._on_clear_jellyfin_api_key_toggled
+        )
+        jellyfin_key_layout.addWidget(self.clear_jellyfin_api_key_checkbox)
+        jellyfin_layout.addRow("API Key:", jellyfin_key_layout)
+
+        layout.addWidget(jellyfin_group)
+
         # Logging Group
         logging_group = QGroupBox("Agent Logging & Storage")
         logging_layout = QFormLayout(logging_group)
@@ -940,6 +962,13 @@ class AgentControlDialog(QDialog):
         self.opensubtitles_api_key_input.setText(
             configuration.get("opensubtitles_api_key") or ""
         )
+        self.jellyfin_url_input.setText(configuration.get("jellyfin_url") or "")
+        if configuration.get("jellyfin_api_key"):
+            self.jellyfin_api_key_input.setPlaceholderText(
+                "API key saved (leave blank to keep unchanged)"
+            )
+        else:
+            self.jellyfin_api_key_input.setPlaceholderText("Enter Jellyfin API Key")
         self.log_level_combobox.setCurrentText(configuration.get("log_level") or "INFO")
 
         # Populate Status
@@ -1041,6 +1070,12 @@ class AgentControlDialog(QDialog):
         if checked:
             self.opensubtitles_password_input.clear()
 
+    @Slot(bool)
+    def _on_clear_jellyfin_api_key_toggled(self, checked: bool) -> None:
+        self.jellyfin_api_key_input.setEnabled(not checked)
+        if checked:
+            self.jellyfin_api_key_input.clear()
+
     @Slot()
     def save_configuration(self) -> None:
         """Collect form values and send PUT /config to agent off-thread."""
@@ -1053,6 +1088,7 @@ class AgentControlDialog(QDialog):
             "filesystem_watching_debounce_seconds": self.filesystem_watching_debounce_spinbox.value(),
             "opensubtitles_username": self.opensubtitles_username_input.text().strip(),
             "opensubtitles_api_key": self.opensubtitles_api_key_input.text().strip(),
+            "jellyfin_url": self.jellyfin_url_input.text().strip(),
             "log_level": self.log_level_combobox.currentText(),
         }
 
@@ -1062,6 +1098,13 @@ class AgentControlDialog(QDialog):
             password = self.opensubtitles_password_input.text()
             if password:
                 payload["opensubtitles_password"] = password
+
+        if self.clear_jellyfin_api_key_checkbox.isChecked():
+            payload["clear_jellyfin_api_key"] = True
+        else:
+            jellyfin_api_key = self.jellyfin_api_key_input.text().strip()
+            if jellyfin_api_key:
+                payload["jellyfin_api_key"] = jellyfin_api_key
 
         self.save_configuration_button.setEnabled(False)
         worker = AgentConfigSaveWorker(self.agent_url, payload)
@@ -1076,6 +1119,9 @@ class AgentControlDialog(QDialog):
         self.clear_opensubtitles_password_checkbox.setChecked(False)
         self.opensubtitles_password_input.setEnabled(True)
         self.opensubtitles_password_input.clear()
+        self.clear_jellyfin_api_key_checkbox.setChecked(False)
+        self.jellyfin_api_key_input.setEnabled(True)
+        self.jellyfin_api_key_input.clear()
         QMessageBox.information(
             self, "Configuration Saved", "Agent configuration updated successfully."
         )

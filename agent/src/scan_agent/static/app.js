@@ -1477,6 +1477,11 @@ async function loadConfig() {
         }
         document.getElementById("cfgOpenSubtitlesUsername").value = configuration.opensubtitles_username || "";
         document.getElementById("cfgOpenSubtitlesApiKey").value = configuration.opensubtitles_api_key || "";
+        const cfgJellyfinUrl = document.getElementById("cfgJellyfinUrl");
+        if (cfgJellyfinUrl) {
+            cfgJellyfinUrl.value = configuration.jellyfin_url || "";
+        }
+        updateJellyfinApiKeyDisplay(Boolean(configuration.jellyfin_api_key));
         const cfgMalClientId = document.getElementById("cfgMalClientId");
         if (cfgMalClientId) {
             cfgMalClientId.value = configuration.myanimelist_client_id || "";
@@ -1526,6 +1531,14 @@ async function saveConfig(event) {
     if (password) {
         payload.opensubtitles_password = password;
     }
+    const cfgJellyfinUrl = document.getElementById("cfgJellyfinUrl");
+    if (cfgJellyfinUrl) {
+        payload.jellyfin_url = cfgJellyfinUrl.value.trim();
+    }
+    const cfgJellyfinApiKey = document.getElementById("cfgJellyfinApiKey");
+    if (cfgJellyfinApiKey && cfgJellyfinApiKey.value.trim()) {
+        payload.jellyfin_api_key = cfgJellyfinApiKey.value.trim();
+    }
     const cfgMalClientId = document.getElementById("cfgMalClientId");
     if (cfgMalClientId) {
         payload.myanimelist_client_id = cfgMalClientId.value.trim();
@@ -1537,6 +1550,10 @@ async function saveConfig(event) {
 
     try {
         await api.updateConfig(payload);
+        if (payload.jellyfin_api_key && cfgJellyfinApiKey) {
+            cfgJellyfinApiKey.value = "";
+            updateJellyfinApiKeyDisplay(true);
+        }
         if (payload.myanimelist_client_secret && cfgMalClientSecret) {
             cfgMalClientSecret.value = "";
             updateMalSecretDisplay(true);
@@ -1548,6 +1565,33 @@ async function saveConfig(event) {
 }
 
 let pendingMalCodeVerifier = null;
+
+function updateJellyfinApiKeyDisplay(hasApiKey) {
+    const cfgJellyfinApiKey = document.getElementById("cfgJellyfinApiKey");
+    const clearApiKeyButton = document.getElementById("btnJellyfinClearApiKey");
+    if (cfgJellyfinApiKey) {
+        cfgJellyfinApiKey.placeholder = hasApiKey
+            ? "API key saved (leave blank to keep current)"
+            : "Enter Jellyfin API Key";
+    }
+    if (clearApiKeyButton) {
+        clearApiKeyButton.classList.toggle("hidden", !hasApiKey);
+    }
+}
+
+async function clearJellyfinApiKey() {
+    try {
+        await api.updateConfig({ clear_jellyfin_api_key: true });
+        const cfgJellyfinApiKey = document.getElementById("cfgJellyfinApiKey");
+        if (cfgJellyfinApiKey) {
+            cfgJellyfinApiKey.value = "";
+        }
+        updateJellyfinApiKeyDisplay(false);
+        showAlert("Saved Jellyfin API Key cleared.", "success");
+    } catch (error) {
+        showAlert(`Failed clearing Jellyfin API Key: ${error.message}`, "error");
+    }
+}
 
 function updateMalSecretDisplay(hasSecret) {
     const cfgMalClientSecret = document.getElementById("cfgMalClientSecret");
@@ -1703,6 +1747,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const btnMalDisconnect = document.getElementById("btnMalDisconnect");
     if (btnMalDisconnect && typeof btnMalDisconnect.addEventListener === "function") {
         btnMalDisconnect.addEventListener("click", disconnectMalAccount);
+    }
+    const btnJellyfinClearApiKey = document.getElementById("btnJellyfinClearApiKey");
+    if (btnJellyfinClearApiKey && typeof btnJellyfinClearApiKey.addEventListener === "function") {
+        btnJellyfinClearApiKey.addEventListener("click", clearJellyfinApiKey);
     }
     const btnMalClearSecret = document.getElementById("btnMalClearSecret");
     if (btnMalClearSecret && typeof btnMalClearSecret.addEventListener === "function") {
