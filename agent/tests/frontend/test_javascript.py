@@ -1061,3 +1061,28 @@ def test_logic_season_watched_stats_excludes_unaired_episodes(
         "watchedEpisodes": 1,
         "isWatched": True,
     }
+
+
+def test_logic_filter_and_sort_mal_results(engine: MiniRacer) -> None:
+    result = _logic_test(
+        engine,
+        setup_js="""
+        const entries = [
+            { id: 30, title: "Zeta Movie", media_type: "movie", num_episodes: 1, start_date: "2022-05-01" },
+            { id: 10, title: "Alpha TV", media_type: "tv", num_episodes: 24, start_date: "2020-01-01" },
+            { id: 20, title: "Beta OVA", media_type: "ova", num_episodes: 3, start_date: "2021-03-15" }
+        ];
+        """,
+        probe_js="""
+        byTitleAsc: filterAndSortMalResults(entries, "", "title", "asc").map((e) => e.id),
+        byEpisodesDesc: filterAndSortMalResults(entries, "", "num_episodes", "desc").map((e) => e.id),
+        byStartDateDesc: filterAndSortMalResults(entries, "", "start_date", "desc").map((e) => e.id),
+        onlyOva: filterAndSortMalResults(entries, "ova", "id", "asc").map((e) => e.id),
+        onlyMovie: filterAndSortMalResults(entries, "movie", "", "asc").map((e) => e.id)
+        """,
+    )
+    assert result["byTitleAsc"] == [10, 20, 30]
+    assert result["byEpisodesDesc"] == [10, 20, 30]
+    assert result["byStartDateDesc"] == [30, 20, 10]
+    assert result["onlyOva"] == [20]
+    assert result["onlyMovie"] == [30]

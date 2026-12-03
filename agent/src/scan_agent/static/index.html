@@ -515,21 +515,35 @@
         </div>
     </div>
 
-    <!-- Modal: MyAnimeList Season Match -->
+    <!-- Modal: MyAnimeList Season / Episode Match -->
     <div id="malMatchModal" class="modal-backdrop">
-        <div class="modal-dialog" style="max-width: 800px;">
+        <div class="modal-dialog" style="max-width: 860px;">
             <div class="modal-header">
-                <h3>Match Season to MyAnimeList</h3>
+                <h3 id="malMatchModalTitle">Match Season to MyAnimeList</h3>
                 <button class="close-btn" data-close="malMatchModal">&times;</button>
             </div>
             <div class="modal-body">
                 <p id="malMatchTargetLabel" class="text-muted" style="margin-top: 0; margin-bottom: 0.75rem;"></p>
-                <div class="form-row" style="margin-bottom: 1rem;">
+                <div class="form-row" style="margin-bottom: 1rem; align-items: flex-end;">
                     <div class="form-group" style="flex: 3;">
+                        <label for="malMatchSearchQuery" style="font-size: 0.8rem;">Search Query</label>
                         <input type="text" id="malMatchSearchQuery" class="form-control" placeholder="Search MyAnimeList title...">
                     </div>
+                    <div class="form-group" style="flex: 1.2;">
+                        <label for="malMatchMediaTypeFilter" style="font-size: 0.8rem;">Type Filter</label>
+                        <select id="malMatchMediaTypeFilter" class="form-control">
+                            <option value="">All Types</option>
+                            <option value="tv">TV</option>
+                            <option value="movie">Movie</option>
+                            <option value="ova">OVA</option>
+                            <option value="ona">ONA</option>
+                            <option value="special">Special</option>
+                            <option value="music">Music</option>
+                        </select>
+                    </div>
                     <div class="form-group" style="flex: 1;">
-                        <input type="number" id="malMatchStartEpisode" class="form-control" min="1" value="1" title="Starting MAL episode number">
+                        <label id="malMatchEpisodeLabel" for="malMatchStartEpisode" style="font-size: 0.8rem;">Start Ep #</label>
+                        <input type="number" id="malMatchStartEpisode" class="form-control" min="1" value="1" title="MAL episode number">
                     </div>
                     <div class="form-group">
                         <button type="button" id="btnMalMatchSearch" class="btn btn-primary">Search</button>
@@ -539,11 +553,11 @@
                     <table>
                         <thead>
                             <tr>
-                                <th>MAL ID</th>
-                                <th>Title</th>
-                                <th>Type</th>
-                                <th>Episodes</th>
-                                <th>Start Date</th>
+                                <th class="mal-sortable-header" data-sort-key="id" style="cursor: pointer;">MAL ID <span class="mal-sort-indicator"></span></th>
+                                <th class="mal-sortable-header" data-sort-key="title" style="cursor: pointer;">Title <span class="mal-sort-indicator"></span></th>
+                                <th class="mal-sortable-header" data-sort-key="media_type" style="cursor: pointer;">Type <span class="mal-sort-indicator"></span></th>
+                                <th class="mal-sortable-header" data-sort-key="num_episodes" style="cursor: pointer;">Episodes <span class="mal-sort-indicator"></span></th>
+                                <th class="mal-sortable-header" data-sort-key="start_date" style="cursor: pointer;">Start Date <span class="mal-sort-indicator"></span></th>
                                 <th>Action</th>
                             </tr>
                         </thead>
