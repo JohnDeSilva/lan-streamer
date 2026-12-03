@@ -1363,7 +1363,8 @@ def _serialize_media_cast(instance: Series | Movie) -> list[dict[str, Any]]:
     """Serialize loaded ``media_cast`` rows on a :class:`Series` or :class:`Movie`."""
     from sqlalchemy import inspect as sqlalchemy_inspect
 
-    if "media_cast" in sqlalchemy_inspect(instance).unloaded:
+    inspected_state = cast("Any", sqlalchemy_inspect(instance))
+    if "media_cast" in inspected_state.unloaded:
         return []
     sorted_cast = sorted(
         instance.media_cast,
@@ -3509,8 +3510,8 @@ def set_movie_custom_collections(
 
     assigned: list[dict[str, Any]] = []
     for collection in target_collections:
-        existing_item = existing_by_id.get(collection.id)
-        if existing_item is None:
+        matched_item = existing_by_id.get(collection.id)
+        if matched_item is None:
             max_order = connection.scalar(
                 select(
                     func.coalesce(func.max(CustomCollectionItem.sort_order), -1)
@@ -3536,7 +3537,7 @@ def set_movie_custom_collections(
                 {
                     "id": collection.id,
                     "name": collection.name,
-                    "sort_order": existing_item.sort_order,
+                    "sort_order": matched_item.sort_order,
                 }
             )
 
@@ -3639,7 +3640,7 @@ def sync_media_cast_from_tmdb_credits(
 
     seen_keys: set[tuple[int, str, str]] = set()
     stored_count = 0
-    for member, role, character, job, sort_order in raw_entries:
+    for member, role, character, credit_job, sort_order in raw_entries:
         raw_tmdb_id = member.get("id")
         person_tmdb_id = int(raw_tmdb_id) if isinstance(raw_tmdb_id, int) else None
         raw_profile = str(member.get("profile_path") or "").strip()
@@ -3668,7 +3669,7 @@ def sync_media_cast_from_tmdb_credits(
                 movie_id=movie_id,
                 role=role,
                 character=character,
-                job=job,
+                job=credit_job,
                 department=member.get("department"),
                 sort_order=int(sort_order) if isinstance(sort_order, int) else 0,
                 tmdb_credit_id=credit_id or None,
