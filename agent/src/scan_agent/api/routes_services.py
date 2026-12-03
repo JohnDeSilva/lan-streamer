@@ -207,20 +207,23 @@ def _sync_matched_media_cast(
     """Fetch TMDB credits and store ``people`` / ``media_cast`` on metadata match."""
     try:
         numeric_tmdb_id = int(tmdb_identifier)
-        credits_data = (
-            client.get_movie_credits(numeric_tmdb_id)
-            if media_type == "movie"
-            else client.get_series_credits(numeric_tmdb_id)
+        credits_fn = getattr(
+            client,
+            "get_movie_credits" if media_type == "movie" else "get_series_credits",
+            None,
         )
+        if not callable(credits_fn):
+            return
+        credits_data = credits_fn(numeric_tmdb_id)
         if not credits_data:
             return
 
+        profile_fn = getattr(client, "download_and_cache_profile", None)
+
         def _download_profile(profile_path: str, person_tmdb_id: int | None) -> str:
-            if person_tmdb_id is None:
+            if person_tmdb_id is None or not callable(profile_fn):
                 return ""
-            return str(
-                client.download_and_cache_profile(profile_path, person_tmdb_id) or ""
-            )
+            return str(profile_fn(profile_path, person_tmdb_id) or "")
 
         if media_type == "movie":
             sync_media_cast_from_tmdb_credits(
