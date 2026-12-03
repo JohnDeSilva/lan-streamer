@@ -784,3 +784,97 @@ def test_add_custom_collections_tables_migration(tmp_path) -> None:
             == "Blade Runner"
         )
     engine.dispose()
+
+
+def test_add_extended_movie_tmdb_fields_migration(tmp_path):
+    """Upgrading to f9719f7738eb adds the 8 extended TMDB movie columns and downgrading drops them cleanly."""
+    db_file = tmp_path / "extended_movie_fields.db"
+    db_url = f"sqlite:///{db_file}"
+
+    alembic_configuration = Config("alembic.ini")
+    alembic_configuration.set_main_option("sqlalchemy.url", db_url)
+
+    command.upgrade(alembic_configuration, "6185cb090874")
+
+    engine = sa.create_engine(db_url)
+    movie_identifier = b"movie_ext_tmdb01"
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "INSERT INTO movies (id, library_name, name, year) "
+                "VALUES (:id, 'Movies', 'Arrival', 2016)"
+            ),
+            {"id": movie_identifier},
+        )
+
+    command.upgrade(alembic_configuration, "f9719f7738eb")
+
+    expected_columns = {
+        "imdb_identifier",
+        "origin_country",
+        "status",
+        "budget",
+        "revenue",
+        "content_rating",
+        "recommendations_json",
+        "similar_movies_json",
+    }
+    with engine.begin() as connection:
+        inspector = sa.inspect(connection)
+        movie_columns = {column["name"] for column in inspector.get_columns("movies")}
+        assert expected_columns.issubset(movie_columns)
+        connection.execute(
+            sa.text(
+                "UPDATE movies SET imdb_identifier = :imdb_identifier, "
+                "origin_country = :origin_country, status = :status, "
+                "budget = :budget, revenue = :revenue, content_rating = :content_rating, "
+                "recommendations_json = :recommendations_json, "
+                "similar_movies_json = :similar_movies_json WHERE id = :id"
+            ),
+            {
+                "id": movie_identifier,
+                "imdb_identifier": "tt2543164",
+                "origin_country": "US",
+                "status": "Released",
+                "budget": 47000000,
+                "revenue": 203388186,
+                "content_rating": "PG-13",
+                "recommendations_json": '[{"id": 335984, "title": "Blade Runner 2049"}]',
+                "similar_movies_json": '[{"id": 157336, "title": "Interstellar"}]',
+            },
+        )
+        row = (
+            connection.execute(
+                sa.text(
+                    "SELECT name, imdb_identifier, origin_country, status, budget, "
+                    "revenue, content_rating, recommendations_json, similar_movies_json "
+                    "FROM movies WHERE id = :id"
+                ),
+                {"id": movie_identifier},
+            )
+            .mappings()
+            .one()
+        )
+        assert row["name"] == "Arrival"
+        assert row["imdb_identifier"] == "tt2543164"
+        assert row["origin_country"] == "US"
+        assert row["status"] == "Released"
+        assert row["budget"] == 47000000
+        assert row["revenue"] == 203388186
+        assert row["content_rating"] == "PG-13"
+        assert "Blade Runner 2049" in row["recommendations_json"]
+        assert "Interstellar" in row["similar_movies_json"]
+
+    command.downgrade(alembic_configuration, "6185cb090874")
+    with engine.connect() as connection:
+        inspector = sa.inspect(connection)
+        movie_columns = {column["name"] for column in inspector.get_columns("movies")}
+        assert expected_columns.isdisjoint(movie_columns)
+        assert (
+            connection.execute(
+                sa.text("SELECT name FROM movies WHERE id = :id"),
+                {"id": movie_identifier},
+            ).scalar()
+            == "Arrival"
+        )
+    engine.dispose()

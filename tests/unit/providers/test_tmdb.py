@@ -1116,9 +1116,7 @@ def test_download_and_cache_profile_empty_path(tmdb) -> None:
 
 def test_download_and_cache_profile_cached(tmdb, tmp_path) -> None:
     """download_and_cache_profile returns cached file if exists."""
-    from lan_streamer.providers.tmdb import PERSON_CACHE_DIR
-
-    cache_dir = PERSON_CACHE_DIR
+    cache_dir = tmdb._effective_cache_dir
     cache_dir.mkdir(parents=True, exist_ok=True)
     existing = cache_dir / "tmdb_person_123.jpg"
     existing.write_bytes(b"cached")

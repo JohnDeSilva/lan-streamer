@@ -1,4 +1,6 @@
 import asyncio
+import html
+import json
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -143,7 +145,7 @@ class MovieDetailView(QWidget):
         main_layout.addWidget(self._cast_scroll)
 
         self._related_header, self._related_scroll, self._related_grid = (
-            self._build_horizontal_strip("More in Library", 245, 14)
+            self._build_horizontal_strip("Collection", 245, 14)
         )
         main_layout.addWidget(self._related_header)
         main_layout.addWidget(self._related_scroll)
@@ -230,6 +232,20 @@ class MovieDetailView(QWidget):
         self._director_label.setStyleSheet("color: #94A3B8; background: transparent;")
         self._director_label.setVisible(False)
         info_layout.addWidget(self._director_label)
+
+        self._extended_info_label: QLabel = QLabel()
+        self._extended_info_label.setFont(QFont("Inter", 12))
+        self._extended_info_label.setStyleSheet(
+            "color: #94A3B8; background: transparent;"
+        )
+        self._extended_info_label.setTextFormat(Qt.TextFormat.RichText)
+        self._extended_info_label.setOpenExternalLinks(True)
+        self._extended_info_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextBrowserInteraction
+        )
+        self._extended_info_label.setWordWrap(True)
+        self._extended_info_label.setVisible(False)
+        info_layout.addWidget(self._extended_info_label)
 
         self.overview_label.setFont(QFont("Inter", 13))
         self.overview_label.setStyleSheet("color: #E2E8F0; background: transparent;")
@@ -333,6 +349,7 @@ class MovieDetailView(QWidget):
 
         self.metadata_label.setText(" • ".join(metadata_parts))
         self._populate_badges(movie_record, year, runtime, rating, genre)
+        self._populate_extended_info(movie_record)
         self._update_resume_progress(movie_record, runtime)
 
         if is_switching_movie:
@@ -521,7 +538,103 @@ class MovieDetailView(QWidget):
                             "role": cast_entry.role,
                         }
                     )
+        if not serialized_cast:
+            movie_record = self.controller.cached_library_data.get(movie_name, {})
+            tmdb_identifier = str(movie_record.get("tmdb_identifier") or "").strip()
+            if tmdb_identifier:
+                serialized_cast = self._fetch_tmdb_cast_entries(tmdb_identifier)
         return movie_database_identifier, serialized_cast
+
+    def _fetch_tmdb_cast_entries(self, tmdb_identifier: str) -> list[dict[str, Any]]:
+        """Fetch movie credits from TMDB and cache profile images locally."""
+        from lan_streamer.providers.tmdb import tmdb_client
+
+        if not tmdb_client.is_configured():
+            return []
+        try:
+            numeric_identifier = int(tmdb_identifier)
+        except ValueError:
+            return []
+
+        credits_payload = tmdb_client.get_movie_credits(numeric_identifier)
+        if not isinstance(credits_payload, dict) or not credits_payload:
+            return []
+
+        role_map = {
+            "Director": "director",
+            "Writer": "writer",
+            "Screenplay": "writer",
+            "Producer": "producer",
+        }
+        entries: list[dict[str, Any]] = []
+        seen_keys: set[tuple[int, str]] = set()
+
+        for crew_member in credits_payload.get("crew") or []:
+            if not isinstance(crew_member, dict):
+                continue
+            role = role_map.get(str(crew_member.get("job") or ""))
+            person_tmdb_identifier = crew_member.get("id")
+            if not role or not person_tmdb_identifier:
+                continue
+            dedup_key = (int(person_tmdb_identifier), role)
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
+            remote_profile_path = str(crew_member.get("profile_path") or "")
+            local_profile_path = (
+                tmdb_client.download_and_cache_profile(
+                    remote_profile_path, int(person_tmdb_identifier)
+                )
+                if remote_profile_path
+                else ""
+            )
+            entries.append(
+                {
+                    "person_id": None,
+                    "name": str(crew_member.get("name") or "Unknown"),
+                    "profile_path": local_profile_path or None,
+                    "character": None,
+                    "role": role,
+                }
+            )
+            if len(entries) >= 5:
+                break
+
+        raw_cast = sorted(
+            (
+                item
+                for item in (credits_payload.get("cast") or [])
+                if isinstance(item, dict) and item.get("id")
+            ),
+            key=lambda item: item.get("order") or 9999,
+        )
+        for cast_member in raw_cast:
+            if len(entries) >= 20:
+                break
+            person_tmdb_identifier = int(cast_member["id"])
+            dedup_key = (person_tmdb_identifier, "actor")
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
+            remote_profile_path = str(cast_member.get("profile_path") or "")
+            local_profile_path = (
+                tmdb_client.download_and_cache_profile(
+                    remote_profile_path, person_tmdb_identifier
+                )
+                if remote_profile_path
+                else ""
+            )
+            entries.append(
+                {
+                    "person_id": None,
+                    "name": str(cast_member.get("name") or "Unknown"),
+                    "profile_path": local_profile_path or None,
+                    "character": cast_member.get("character"),
+                    "role": "actor",
+                }
+            )
+
+        return entries
 
     def _fetch_movie_backdrop_path(self, movie_name: str) -> str | None:
         """Fetch the preferred local backdrop image path for a movie."""
@@ -656,6 +769,9 @@ class MovieDetailView(QWidget):
         badge_texts: list[tuple[str, bool]] = []
         if year:
             badge_texts.append((str(year), False))
+        content_rating = str(movie_record.get("content_rating") or "").strip()
+        if content_rating:
+            badge_texts.append((content_rating, False))
         if runtime:
             hours, minutes = divmod(int(runtime), 60)
             runtime_text = f"{hours}h {minutes}m" if hours else f"{minutes}m"
@@ -697,6 +813,52 @@ class MovieDetailView(QWidget):
                 )
             self._badges_layout.addWidget(pill)
         self._badges_layout.addStretch()
+
+    def _populate_extended_info(self, movie_record: dict[str, Any]) -> None:
+        """Display status, origin country, budget, revenue, and external IMDb link."""
+        info_parts: list[str] = []
+
+        status = str(movie_record.get("status") or "").strip()
+        if status:
+            info_parts.append(f"Status: {html.escape(status)}")
+
+        origin_country = str(movie_record.get("origin_country") or "").strip()
+        if origin_country:
+            info_parts.append(f"Country: {html.escape(origin_country)}")
+
+        raw_budget = movie_record.get("budget")
+        if raw_budget:
+            try:
+                budget_value = int(raw_budget)
+            except TypeError, ValueError:
+                budget_value = 0
+            if budget_value > 0:
+                info_parts.append(f"Budget: ${budget_value:,}")
+
+        raw_revenue = movie_record.get("revenue")
+        if raw_revenue:
+            try:
+                revenue_value = int(raw_revenue)
+            except TypeError, ValueError:
+                revenue_value = 0
+            if revenue_value > 0:
+                info_parts.append(f"Revenue: ${revenue_value:,}")
+
+        imdb_identifier = str(movie_record.get("imdb_identifier") or "").strip()
+        if imdb_identifier:
+            escaped_imdb = html.escape(imdb_identifier)
+            info_parts.append(
+                f'<a href="https://www.imdb.com/title/{escaped_imdb}/" '
+                'style="color: #F59E0B; text-decoration: none;">'
+                f"IMDb: {escaped_imdb} ↗</a>"
+            )
+
+        if info_parts:
+            self._extended_info_label.setText(" &nbsp;•&nbsp; ".join(info_parts))
+            self._extended_info_label.setVisible(True)
+        else:
+            self._extended_info_label.clear()
+            self._extended_info_label.setVisible(False)
 
     def _update_resume_progress(
         self, movie_record: dict[str, Any], runtime: int | None
@@ -818,55 +980,9 @@ class MovieDetailView(QWidget):
             ):
                 return
 
-        current_genres = {
-            part.strip().lower()
-            for part in str(current_movie_record.get("genre") or "").split(",")
-            if part.strip()
-        }
-
-        candidates: list[tuple[int, str, dict[str, Any]]] = []
-        for (
-            candidate_name,
-            candidate_record,
-        ) in self.controller.cached_library_data.items():
-            if candidate_name == current_movie_name or not isinstance(
-                candidate_record, dict
-            ):
-                continue
-            if "seasons" in candidate_record:
-                continue
-            candidate_genres = {
-                part.strip().lower()
-                for part in str(candidate_record.get("genre") or "").split(",")
-                if part.strip()
-            }
-            overlap_score = len(current_genres & candidate_genres)
-            candidates.append((overlap_score, candidate_name, candidate_record))
-
-        candidates.sort(key=lambda entry: (-entry[0], entry[1].lower()))
-        top_candidates = candidates[:12]
-
-        if not top_candidates:
-            self._related_header.setVisible(False)
-            self._related_scroll.setVisible(False)
-            return
-
-        primary_genre = (
-            str(current_movie_record.get("genre") or "").split(",")[0].strip()
+        self._populate_recommended_library_cards(
+            current_movie_name, current_movie_record
         )
-        if primary_genre and any(score > 0 for score, _, _ in top_candidates):
-            self._related_header.setText(f"More {primary_genre} in Library")
-        else:
-            self._related_header.setText("More in Library")
-        self._related_header.setVisible(True)
-        self._related_scroll.setVisible(True)
-
-        for _, candidate_name, candidate_record in top_candidates:
-            self._add_related_movie_card(
-                display_title=str(candidate_record.get("tmdb_name") or candidate_name),
-                poster_path=str(candidate_record.get("poster_path") or ""),
-                library_movie_name=candidate_name,
-            )
 
     def _populate_collection_cards(
         self,
@@ -964,12 +1080,7 @@ class MovieDetailView(QWidget):
         if cards_added == 0:
             return False
 
-        header_title = str(
-            (collection_details or {}).get("name")
-            or collection_name
-            or "In This Collection"
-        )
-        self._related_header.setText(header_title)
+        self._related_header.setText("Collection")
         self._related_header.setVisible(True)
         self._related_scroll.setVisible(True)
         return True
@@ -1009,10 +1120,83 @@ class MovieDetailView(QWidget):
                 library_movie_name=candidate_name,
             )
 
-        self._related_header.setText(custom_collection_name)
+        self._related_header.setText("Collection")
         self._related_header.setVisible(True)
         self._related_scroll.setVisible(True)
         return True
+
+    def _decode_related_movie_entries(self, raw_entries: Any) -> list[dict[str, Any]]:
+        """Normalize a recommendations or similar_movies value into a list of dicts."""
+        entries: list[Any] = []
+        if isinstance(raw_entries, str) and raw_entries.strip():
+            try:
+                decoded = json.loads(raw_entries)
+                if isinstance(decoded, list):
+                    entries = decoded
+            except ValueError:
+                entries = []
+        elif isinstance(raw_entries, list):
+            entries = raw_entries
+        return [entry for entry in entries if isinstance(entry, dict)]
+
+    def _populate_recommended_library_cards(
+        self,
+        current_movie_name: str,
+        current_movie_record: dict[str, Any],
+    ) -> None:
+        """Show recommended and similar movies that exist in the user's library."""
+        owned_by_tmdb: dict[str, tuple[str, dict[str, Any]]] = {}
+        for (
+            candidate_name,
+            candidate_record,
+        ) in self.controller.cached_library_data.items():
+            if candidate_name == current_movie_name or not isinstance(
+                candidate_record, dict
+            ):
+                continue
+            if "seasons" in candidate_record:
+                continue
+            candidate_tmdb = str(candidate_record.get("tmdb_identifier") or "").strip()
+            if candidate_tmdb:
+                owned_by_tmdb[candidate_tmdb] = (candidate_name, candidate_record)
+
+        combined_entries = self._decode_related_movie_entries(
+            current_movie_record.get("recommendations")
+        ) + self._decode_related_movie_entries(
+            current_movie_record.get("similar_movies")
+        )
+
+        seen_library_names: set[str] = set()
+        matched_movies: list[tuple[str, dict[str, Any]]] = []
+        for entry in combined_entries:
+            entry_tmdb = str(entry.get("id") or "").strip()
+            if not entry_tmdb:
+                continue
+            owned_entry = owned_by_tmdb.get(entry_tmdb)
+            if owned_entry is None:
+                continue
+            library_name, library_record = owned_entry
+            if library_name in seen_library_names:
+                continue
+            seen_library_names.add(library_name)
+            matched_movies.append((library_name, library_record))
+            if len(matched_movies) >= 12:
+                break
+
+        if not matched_movies:
+            self._related_header.setVisible(False)
+            self._related_scroll.setVisible(False)
+            return
+
+        self._related_header.setText("Recommended")
+        self._related_header.setVisible(True)
+        self._related_scroll.setVisible(True)
+        for library_name, library_record in matched_movies:
+            self._add_related_movie_card(
+                display_title=str(library_record.get("tmdb_name") or library_name),
+                poster_path=str(library_record.get("poster_path") or ""),
+                library_movie_name=library_name,
+            )
 
     def _add_related_movie_card(
         self,
@@ -1123,7 +1307,7 @@ class MovieDetailView(QWidget):
             photo = QLabel()
             photo.setFixedSize(72, 72)
             photo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            if profile_path:
+            if profile_path and Path(profile_path).is_file():
                 pixmap = QPixmap(profile_path)
                 if not pixmap.isNull():
                     scaled_pixmap = pixmap.scaled(
@@ -1162,9 +1346,11 @@ class MovieDetailView(QWidget):
                 )
                 card_layout.addWidget(character_label)
 
-            card.mousePressEvent = self._make_person_click_handler(
-                person_database_identifier
-            )
+            if person_database_identifier:
+                card.setCursor(Qt.CursorShape.PointingHandCursor)
+                card.mousePressEvent = self._make_person_click_handler(
+                    person_database_identifier
+                )
             card.setCursor(Qt.CursorShape.PointingHandCursor)
             self._cast_grid.addWidget(card)
 

@@ -302,24 +302,27 @@ def test_movie_detail_view_mark_watched_toggle(qtbot: Any) -> None:
 
 
 def test_movie_detail_badges_resume_and_related_movies(qtbot: Any) -> None:
-    """Verify pill badges, resume progress bar, and 'More in Library' navigation."""
+    """Verify pill badges, resume progress bar, and 'Recommended' library navigation."""
     controller = Controller()
     controller.cached_library_data = {
         "Dune (2021)": {
             "name": "Dune (2021)",
             "path": "/movies/Dune.mkv",
             "tmdb_name": "Dune",
+            "tmdb_identifier": "438631",
             "year": 2021,
             "runtime": 155,
             "rating": "8.0",
             "genre": "Sci-Fi, Adventure",
             "last_played_position": 3600,
             "versions": [{"resolution": "2160p", "video_codec": "hevc"}],
+            "recommendations": [{"id": 329865, "title": "Arrival"}],
         },
         "Arrival (2016)": {
             "name": "Arrival (2016)",
             "path": "/movies/Arrival.mkv",
             "tmdb_name": "Arrival",
+            "tmdb_identifier": "329865",
             "genre": "Sci-Fi, Drama",
         },
         "Some Series": {
@@ -349,8 +352,8 @@ def test_movie_detail_badges_resume_and_related_movies(qtbot: Any) -> None:
     assert view.resume_progress_bar.value() > 0
     assert view.play_button.text().startswith("Resume (")
 
-    # Related movies excludes series and shows matching genre header
-    assert view._related_header.text() == "More Sci-Fi in Library"
+    # Recommended strip shows owned recommended/similar movies under "Recommended"
+    assert view._related_header.text() == "Recommended"
     assert view._related_grid.count() == 1
 
     selected_movies: list[str] = []
@@ -480,7 +483,7 @@ def test_movie_detail_shows_collection_instead_of_similar_movies(qtbot: Any) -> 
     ):
         view.populate_movie_details("Dune (2021)")
 
-    assert view._related_header.text() == "Dune Collection"
+    assert view._related_header.text() == "Collection"
     assert view._related_grid.count() == 1
 
     # 2. With TMDB collection details including an unowned part: shows owned + unowned
@@ -500,7 +503,7 @@ def test_movie_detail_shows_collection_instead_of_similar_movies(qtbot: Any) -> 
     ):
         view.populate_movie_details("Dune (2021)")
 
-    assert view._related_header.text() == "Dune Collection"
+    assert view._related_header.text() == "Collection"
     assert view._related_grid.count() == 2
 
 
@@ -536,5 +539,184 @@ def test_movie_detail_shows_custom_collection_when_no_tmdb_collection(
     qtbot.addWidget(view)
     view.populate_movie_details("Heat (1995)")
 
-    assert view._related_header.text() == "4K Favorites"
+    assert view._related_header.text() == "Collection"
     assert view._related_grid.count() == 1
+
+
+def test_movie_detail_displays_extended_tmdb_fields_and_imdb_link(
+    qtbot: Any,
+) -> None:
+    """MovieDetailView renders content rating, status, country, budget/revenue, IMDb link, and related strips."""
+    controller = Controller()
+    controller.cached_library_data = {
+        "Arrival (2016)": {
+            "name": "Arrival (2016)",
+            "path": "/movies/Arrival.mkv",
+            "tmdb_name": "Arrival",
+            "tmdb_identifier": "329865",
+            "year": 2016,
+            "runtime": 116,
+            "rating": "7.6",
+            "genre": "Drama, Science Fiction",
+            "content_rating": "PG-13",
+            "status": "Released",
+            "origin_country": "US, CA",
+            "budget": 47000000,
+            "revenue": 203388186,
+            "imdb_identifier": "tt2543164",
+            "recommendations": [
+                {
+                    "id": 335984,
+                    "title": "Blade Runner 2049",
+                    "release_date": "2017-10-04",
+                    "vote_average": 7.6,
+                },
+                {
+                    "id": 264660,
+                    "title": "Ex Machina",
+                    "release_date": "2015-01-21",
+                    "vote_average": 7.6,
+                },
+            ],
+            "similar_movies": [
+                {
+                    "id": 157336,
+                    "title": "Interstellar",
+                    "release_date": "2014-11-05",
+                    "vote_average": 8.4,
+                }
+            ],
+        },
+        "Blade Runner 2049 (2017)": {
+            "name": "Blade Runner 2049 (2017)",
+            "path": "/movies/BladeRunner2049.mkv",
+            "tmdb_name": "Blade Runner 2049",
+            "tmdb_identifier": "335984",
+            "year": 2017,
+            "genre": "Science Fiction",
+        },
+        "Interstellar (2014)": {
+            "name": "Interstellar (2014)",
+            "path": "/movies/Interstellar.mkv",
+            "tmdb_name": "Interstellar",
+            "tmdb_identifier": "157336",
+            "year": 2014,
+            "genre": "Science Fiction",
+        },
+    }
+
+    view = MovieDetailView(controller)
+    qtbot.addWidget(view)
+    view.populate_movie_details("Arrival (2016)")
+
+    badge_texts = [
+        view._badges_layout.itemAt(index).widget().text()
+        for index in range(view._badges_layout.count())
+        if view._badges_layout.itemAt(index).widget() is not None
+    ]
+    assert "PG-13" in badge_texts
+
+    assert not view._extended_info_label.isHidden()
+    assert view._extended_info_label.openExternalLinks()
+    extended_html = view._extended_info_label.text()
+    assert "Status: Released" in extended_html
+    assert "Country: US, CA" in extended_html
+    assert "Budget: $47,000,000" in extended_html
+    assert "Revenue: $203,388,186" in extended_html
+    assert 'href="https://www.imdb.com/title/tt2543164/"' in extended_html
+    assert "IMDb: tt2543164" in extended_html
+
+    assert not view._related_header.isHidden()
+    assert view._related_header.text() == "Recommended"
+    # Ex Machina (264660) is not in library, so only Blade Runner 2049 & Interstellar appear
+    assert view._related_grid.count() == 2
+
+    selected_movies: list[str] = []
+    controller.movie_selected.connect(selected_movies.append)
+    recommended_owned_card = view._related_grid.itemAt(0).widget()
+    assert recommended_owned_card is not None
+    recommended_owned_card.mousePressEvent(None)
+    assert selected_movies == ["Blade Runner 2049 (2017)"]
+
+    view.populate_movie_details("Blade Runner 2049 (2017)")
+    assert view._extended_info_label.isHidden()
+    assert view._related_header.isHidden()
+    assert view._related_scroll.isHidden()
+
+
+def test_movie_detail_fetches_tmdb_cast_and_caches_profiles_for_remote_movie(
+    qtbot: Any, tmp_path: Any
+) -> None:
+    """Remote/uncached movies fetch TMDB credits, cache profiles, and show Cast & Crew above Collection/Recommended."""
+    controller = Controller()
+    controller.current_library_name = "Remote Movies"
+    controller.cached_library_data = {
+        "Arrival (2016)": {
+            "name": "Arrival (2016)",
+            "path": "/movies/Arrival.mkv",
+            "tmdb_name": "Arrival",
+            "tmdb_identifier": "329865",
+            "year": 2016,
+            "recommendations": [{"id": 335984, "title": "Blade Runner 2049"}],
+        },
+        "Blade Runner 2049 (2017)": {
+            "name": "Blade Runner 2049 (2017)",
+            "path": "/movies/BladeRunner2049.mkv",
+            "tmdb_name": "Blade Runner 2049",
+            "tmdb_identifier": "335984",
+        },
+    }
+
+    cached_profile_file = tmp_path / "tmdb_person_500.jpg"
+    cached_profile_file.write_bytes(b"fake-image")
+
+    mock_credits = {
+        "crew": [
+            {
+                "id": 500,
+                "name": "Denis Villeneuve",
+                "job": "Director",
+                "profile_path": "/dv.jpg",
+            }
+        ],
+        "cast": [
+            {
+                "id": 9273,
+                "name": "Amy Adams",
+                "character": "Louise Banks",
+                "order": 0,
+                "profile_path": "/aa.jpg",
+            }
+        ],
+    }
+
+    view = MovieDetailView(controller)
+    qtbot.addWidget(view)
+
+    with (
+        patch(
+            "lan_streamer.providers.tmdb.tmdb_client.is_configured", return_value=True
+        ),
+        patch(
+            "lan_streamer.providers.tmdb.tmdb_client.get_movie_credits",
+            return_value=mock_credits,
+        ) as mock_get_credits,
+        patch(
+            "lan_streamer.providers.tmdb.tmdb_client.download_and_cache_profile",
+            return_value=str(cached_profile_file),
+        ) as mock_cache_profile,
+    ):
+        view.populate_movie_details("Arrival (2016)")
+
+    mock_get_credits.assert_called_once_with(329865)
+    assert mock_cache_profile.call_count == 2
+    assert not view._cast_header.isHidden()
+    assert view._cast_grid.count() == 2
+    assert view._director_label.text() == "Directed by Denis Villeneuve"
+
+    # Cast & Crew appears above the Collection / Recommended strip in the page layout
+    main_layout = view._cast_header.parentWidget().layout()
+    assert main_layout is not None
+    assert main_layout.indexOf(view._cast_header) < main_layout.indexOf(
+        view._related_header
+    )
