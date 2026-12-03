@@ -111,7 +111,7 @@ def test_agent_control_dialog_saves_config(qtbot, mock_agent_data) -> None:
     dialog.scheduled_scan_interval_spinbox.setValue(8)
     dialog.filesystem_watching_debounce_spinbox.setValue(60)
     dialog.clear_opensubtitles_password_checkbox.setChecked(True)
-    dialog.jellyfin_url_input.setText("http://192.168.1.50:8096")
+    dialog.jellyfin_url_input.setText("http://jellyfin.local:8096")
     dialog.jellyfin_api_key_input.setText("jf-secret-key")
 
     with (
@@ -131,7 +131,7 @@ def test_agent_control_dialog_saves_config(qtbot, mock_agent_data) -> None:
         assert saved_payload["scheduled_scan_interval_hours"] == 8
         assert saved_payload["filesystem_watching_debounce_seconds"] == 60
         assert saved_payload["clear_opensubtitles_password"] is True
-        assert saved_payload["jellyfin_url"] == "http://192.168.1.50:8096"
+        assert saved_payload["jellyfin_url"] == "http://jellyfin.local:8096"
         assert saved_payload["jellyfin_api_key"] == "jf-secret-key"
 
         dialog.clear_jellyfin_api_key_checkbox.setChecked(True)
