@@ -583,6 +583,20 @@ class SeriesDetailView(QWidget):
             has_event_loop = False
 
         if has_event_loop:
+            # Clear stale episodes, cast, and play-next state immediately when
+            # switching series so the previous series never flashes while loading.
+            if self._current_series_name != series_name:
+                self.seasons_tab_widget.clear()
+                self._season_tables = {}
+                self.play_next_button.setVisible(False)
+                self._display_cast_section([])
+                loading_label = QLabel("Loading episodes...")
+                loading_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                loading_label.setStyleSheet(
+                    "color: #94A3B8; font-size: 14px; padding: 32px;"
+                )
+                self.seasons_tab_widget.addTab(loading_label, "Loading...")
+
             # Start loading TMDB and database details asynchronously
             if hasattr(self, "_loading_task_name") and self._loading_task_name:
                 self.controller.async_task_manager.cancel_task(self._loading_task_name)
