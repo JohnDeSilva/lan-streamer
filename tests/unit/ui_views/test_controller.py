@@ -900,6 +900,118 @@ class TestControllerSearchMedia:
 
         controller._db.search_media_names.assert_called_once_with("Any", None)
 
+    def test_search_media_searches_remote_memory_cache(self, mock_controller) -> None:
+        """search_media should include series and movies from remote memory cache."""
+        controller = mock_controller
+        controller._db.search_media_names = MagicMock(return_value=[])
+        controller._config.libraries = {
+            "RemoteTV": {"type": "tv", "management_type": "remote"},
+            "RemoteMovies": {"type": "movie", "management_type": "remote"},
+        }
+        controller._remote_library_memory_cache = {
+            "RemoteTV": {
+                "Solaris Show": {
+                    "seasons": {"Season 1": {}},
+                    "metadata": {"poster_path": "/cache/solaris.jpg"},
+                },
+            },
+            "RemoteMovies": {
+                "Solaris Movie": {
+                    "type": "movie",
+                    "poster_path": "/cache/solaris_movie.jpg",
+                },
+            },
+        }
+
+        all_results = controller.search_media("solaris")
+        assert all_results == [
+            {
+                "name": "Solaris Movie",
+                "library_name": "RemoteMovies",
+                "poster_path": "/cache/solaris_movie.jpg",
+                "type": "movie",
+            },
+            {
+                "name": "Solaris Show",
+                "library_name": "RemoteTV",
+                "poster_path": "/cache/solaris.jpg",
+                "type": "series",
+            },
+        ]
+
+        scoped_results = controller.search_media("solaris", ["RemoteTV"])
+        assert scoped_results == [
+            {
+                "name": "Solaris Show",
+                "library_name": "RemoteTV",
+                "poster_path": "/cache/solaris.jpg",
+                "type": "series",
+            }
+        ]
+
+    def test_search_media_merges_deduplicates_and_sorts_db_and_remote(
+        self, mock_controller
+    ) -> None:
+        """search_media should merge DB and remote results, deduplicate, and rank."""
+        controller = mock_controller
+        controller._db.search_media_names = MagicMock(
+            return_value=[
+                {
+                    "name": "Star Trek",
+                    "library_name": "LocalTV",
+                    "poster_path": "/local/trek.jpg",
+                    "type": "series",
+                },
+                {
+                    "name": "Star Wars",
+                    "library_name": "HybridTV",
+                    "poster_path": "/local/wars.jpg",
+                    "type": "series",
+                },
+            ]
+        )
+        controller._config.libraries = {
+            "HybridTV": {"type": "tv", "management_type": "hybrid"},
+            "RemoteTV": {"type": "tv", "management_type": "remote"},
+        }
+        controller._remote_library_memory_cache = {
+            "HybridTV": {
+                "Star Wars": {
+                    "seasons": {"Season 1": {}},
+                    "poster_path": "/remote/wars.jpg",
+                }
+            },
+            "RemoteTV": {
+                "Star": {
+                    "seasons": {"Season 1": {}},
+                    "poster_path": "/remote/star.jpg",
+                },
+                "All Star": {
+                    "seasons": {"Season 1": {}},
+                    "poster_path": "/remote/allstar.jpg",
+                },
+            },
+        }
+
+        results = controller.search_media("star")
+
+        assert [item["name"] for item in results] == [
+            "Star",
+            "Star Trek",
+            "Star Wars",
+            "All Star",
+        ]
+
+    def test_search_media_remote_ignores_short_query(self, mock_controller) -> None:
+        """search_media should not return remote matches for queries < 2 chars."""
+        controller = mock_controller
+        controller._db.search_media_names = MagicMock(return_value=[])
+        controller._remote_library_memory_cache = {
+            "RemoteTV": {"Avatar": {"seasons": {}}}
+        }
+
+        assert controller.search_media("a") == []
+
 
 def test_controller_resolve_playback_path(mock_controller, tmp_path) -> None:
     local_mount = tmp_path / "mount_tv"
