@@ -150,6 +150,11 @@ class MovieDetailView(QWidget):
         main_layout.addWidget(self._related_header)
         main_layout.addWidget(self._related_scroll)
 
+        self._extra_collections_layout: QVBoxLayout = QVBoxLayout()
+        self._extra_collections_layout.setContentsMargins(0, 0, 0, 0)
+        self._extra_collections_layout.setSpacing(14)
+        main_layout.addLayout(self._extra_collections_layout)
+
         main_layout.addStretch()
         page_scroll.setWidget(page_content)
         outer_layout.addWidget(page_scroll)
@@ -852,13 +857,22 @@ class MovieDetailView(QWidget):
         current_movie_record: dict[str, Any],
         collection_details: dict[str, Any] | None = None,
     ) -> None:
-        """Populate the collection list (if part of a collection) or 'More in Library'."""
+        """Populate collection strips (showing names and supporting multiple collections) or 'Recommended'."""
         while self._related_grid.count():
             item = self._related_grid.takeAt(0)
             if item is not None:
                 widget = item.widget()
                 if widget is not None:
                     widget.deleteLater()
+
+        while self._extra_collections_layout.count():
+            extra_item = self._extra_collections_layout.takeAt(0)
+            if extra_item is not None:
+                extra_widget = extra_item.widget()
+                if extra_widget is not None:
+                    extra_widget.deleteLater()
+
+        collection_sections: list[tuple[str, list[dict[str, Any]]]] = []
 
         collection_identifier = current_movie_record.get("collection_identifier")
         collection_name = str(current_movie_record.get("collection_name") or "").strip()
@@ -872,43 +886,63 @@ class MovieDetailView(QWidget):
                 except TypeError, ValueError:
                     collection_details = None
 
-            if self._populate_collection_cards(
+            tmdb_section = self._collect_tmdb_collection_cards(
                 current_movie_name,
                 current_movie_record,
                 collection_identifier,
                 collection_name,
                 collection_details,
-            ):
-                return
+            )
+            if tmdb_section is not None:
+                collection_sections.append(tmdb_section)
 
         custom_collections = current_movie_record.get("custom_collections") or []
-        if isinstance(custom_collections, list) and custom_collections:
-            first_custom = next(
-                (
-                    str(entry.get("name") or "").strip()
-                    for entry in custom_collections
-                    if isinstance(entry, dict) and entry.get("name")
-                ),
-                "",
-            )
-            if first_custom and self._populate_custom_collection_cards(
-                current_movie_name, first_custom
-            ):
-                return
+        if isinstance(custom_collections, list):
+            seen_custom_names: set[str] = set()
+            for entry in custom_collections:
+                if not isinstance(entry, dict):
+                    continue
+                custom_name = str(entry.get("name") or "").strip()
+                if not custom_name or custom_name.lower() in seen_custom_names:
+                    continue
+                seen_custom_names.add(custom_name.lower())
+                custom_section = self._collect_custom_collection_cards(
+                    current_movie_name, custom_name
+                )
+                if custom_section is not None:
+                    collection_sections.append(custom_section)
+
+        if collection_sections:
+            first_title, first_cards = collection_sections[0]
+            self._related_header.setText(first_title)
+            self._related_header.setVisible(True)
+            self._related_scroll.setVisible(True)
+            for card_spec in first_cards:
+                self._add_related_movie_card(**card_spec)
+
+            for extra_title, extra_cards in collection_sections[1:]:
+                extra_header, extra_scroll, extra_grid = self._build_horizontal_strip(
+                    extra_title, 245, 14
+                )
+                for card_spec in extra_cards:
+                    self._add_related_movie_card(**card_spec, target_layout=extra_grid)
+                self._extra_collections_layout.addWidget(extra_header)
+                self._extra_collections_layout.addWidget(extra_scroll)
+            return
 
         self._populate_recommended_library_cards(
             current_movie_name, current_movie_record
         )
 
-    def _populate_collection_cards(
+    def _collect_tmdb_collection_cards(
         self,
         current_movie_name: str,
         current_movie_record: dict[str, Any],
         collection_identifier: Any,
         collection_name: str,
         collection_details: dict[str, Any] | None,
-    ) -> bool:
-        """Render collection movie cards; returns True if any collection cards were shown."""
+    ) -> tuple[str, list[dict[str, Any]]] | None:
+        """Build card specs for a movie's TMDB collection, or None if empty."""
         owned_by_tmdb: dict[str, tuple[str, dict[str, Any]]] = {}
         owned_collection_matches: list[tuple[int, str, dict[str, Any]]] = []
 
@@ -943,7 +977,7 @@ class MovieDetailView(QWidget):
                 )
 
         current_tmdb = str(current_movie_record.get("tmdb_identifier") or "").strip()
-        cards_added = 0
+        cards: list[dict[str, Any]] = []
 
         if collection_details and isinstance(collection_details.get("parts"), list):
             parts = sorted(
@@ -957,12 +991,14 @@ class MovieDetailView(QWidget):
                 owned_entry = owned_by_tmdb.get(part_tmdb)
                 if owned_entry is not None:
                     library_name, library_record = owned_entry
-                    self._add_related_movie_card(
-                        display_title=str(
-                            library_record.get("tmdb_name") or library_name
-                        ),
-                        poster_path=str(library_record.get("poster_path") or ""),
-                        library_movie_name=library_name,
+                    cards.append(
+                        {
+                            "display_title": str(
+                                library_record.get("tmdb_name") or library_name
+                            ),
+                            "poster_path": str(library_record.get("poster_path") or ""),
+                            "library_movie_name": library_name,
+                        }
                     )
                 else:
                     part_title = str(part.get("title") or "Unknown")
@@ -972,39 +1008,47 @@ class MovieDetailView(QWidget):
                         if part_year
                         else "Not in Library"
                     )
-                    self._add_related_movie_card(
-                        display_title=part_title,
-                        poster_path="",
-                        library_movie_name=None,
-                        subtitle=subtitle,
+                    cards.append(
+                        {
+                            "display_title": part_title,
+                            "poster_path": "",
+                            "library_movie_name": None,
+                            "subtitle": subtitle,
+                        }
                     )
-                cards_added += 1
         elif owned_collection_matches:
             owned_collection_matches.sort(
                 key=lambda entry: (entry[0], entry[1].lower())
             )
             for _, candidate_name, candidate_record in owned_collection_matches:
-                self._add_related_movie_card(
-                    display_title=str(
-                        candidate_record.get("tmdb_name") or candidate_name
-                    ),
-                    poster_path=str(candidate_record.get("poster_path") or ""),
-                    library_movie_name=candidate_name,
+                cards.append(
+                    {
+                        "display_title": str(
+                            candidate_record.get("tmdb_name") or candidate_name
+                        ),
+                        "poster_path": str(candidate_record.get("poster_path") or ""),
+                        "library_movie_name": candidate_name,
+                    }
                 )
-                cards_added += 1
 
-        if cards_added == 0:
-            return False
+        if not cards:
+            return None
 
-        self._related_header.setText("Collection")
-        self._related_header.setVisible(True)
-        self._related_scroll.setVisible(True)
-        return True
+        resolved_title = str(
+            (
+                collection_details.get("name")
+                if isinstance(collection_details, dict)
+                else ""
+            )
+            or collection_name
+            or "Collection"
+        ).strip()
+        return resolved_title or "Collection", cards
 
-    def _populate_custom_collection_cards(
+    def _collect_custom_collection_cards(
         self, current_movie_name: str, custom_collection_name: str
-    ) -> bool:
-        """Render cards for movies sharing *custom_collection_name*."""
+    ) -> tuple[str, list[dict[str, Any]]] | None:
+        """Build card specs for movies sharing *custom_collection_name*."""
         target_lower = custom_collection_name.strip().lower()
         matches: list[tuple[int, str, dict[str, Any]]] = []
         for (
@@ -1026,20 +1070,20 @@ class MovieDetailView(QWidget):
                 matches.append((release_year, candidate_name, candidate_record))
 
         if not matches:
-            return False
+            return None
 
         matches.sort(key=lambda entry: (entry[0], entry[1].lower()))
-        for _, candidate_name, candidate_record in matches:
-            self._add_related_movie_card(
-                display_title=str(candidate_record.get("tmdb_name") or candidate_name),
-                poster_path=str(candidate_record.get("poster_path") or ""),
-                library_movie_name=candidate_name,
-            )
-
-        self._related_header.setText("Collection")
-        self._related_header.setVisible(True)
-        self._related_scroll.setVisible(True)
-        return True
+        cards = [
+            {
+                "display_title": str(
+                    candidate_record.get("tmdb_name") or candidate_name
+                ),
+                "poster_path": str(candidate_record.get("poster_path") or ""),
+                "library_movie_name": candidate_name,
+            }
+            for _, candidate_name, candidate_record in matches
+        ]
+        return custom_collection_name.strip(), cards
 
     def _decode_related_movie_entries(self, raw_entries: Any) -> list[dict[str, Any]]:
         """Normalize a recommendations or similar_movies value into a list of dicts."""
@@ -1120,6 +1164,7 @@ class MovieDetailView(QWidget):
         poster_path: str,
         library_movie_name: str | None,
         subtitle: str | None = None,
+        target_layout: QHBoxLayout | None = None,
     ) -> None:
         """Create and append a card to the related/collection horizontal strip."""
         card = QFrame()
@@ -1182,7 +1227,7 @@ class MovieDetailView(QWidget):
             card.mousePressEvent = self._make_related_movie_click_handler(
                 library_movie_name
             )
-        self._related_grid.addWidget(card)
+        (target_layout or self._related_grid).addWidget(card)
 
     def _display_cast_section(self, cast_entries: list[dict[str, Any]]) -> None:
         """Populate the cast grid for the current movie."""
