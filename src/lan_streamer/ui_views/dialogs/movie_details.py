@@ -66,9 +66,8 @@ class MovieDetailsDialog(QDialog):
         self.tmdb_collection_edit.setReadOnly(True)
         self.tmdb_collection_edit.setPlaceholderText("Not part of a TMDB collection")
         self.custom_collections_edit: QLineEdit = QLineEdit()
-        self.custom_collections_edit.setPlaceholderText(
-            "Comma-separated collection names (e.g. 4K Favorites, Sci-Fi)"
-        )
+        self.custom_collections_edit.setReadOnly(True)
+        self.custom_collections_edit.setVisible(False)
         self.locked_checkbox: QCheckBox = QCheckBox(
             "Lock Metadata (Prevents automatic updates during scans)"
         )
@@ -196,7 +195,7 @@ class MovieDetailsDialog(QDialog):
             for entry in (self.movie_record.get("custom_collections") or [])
             if isinstance(entry, dict) and entry.get("name")
         ]
-        self.custom_collections_edit.setText(", ".join(custom_collection_names))
+        self._update_custom_collections_display(custom_collection_names)
         self.locked_checkbox.setChecked(
             bool(self.movie_record.get("locked_metadata", False))
         )
@@ -497,26 +496,13 @@ class MovieDetailsDialog(QDialog):
         self.controller.update_movie_metadata(
             self.movie_name, self.movie_path, metadata
         )
-        custom_names = [
-            part.strip()
-            for part in self.custom_collections_edit.text().split(",")
-            if part.strip()
-        ]
-        save_collections = getattr(
-            self.controller, "save_movie_custom_collections_async", None
-        )
-        if callable(save_collections):
-            save_collections(
-                self.movie_name,
-                custom_names,
-                on_saved=lambda _updated: None,
-                on_error=lambda err: logger.warning(
-                    "Failed saving custom collections for '%s': %s",
-                    self.movie_name,
-                    err,
-                ),
-            )
         self.accept()
+
+    def _update_custom_collections_display(self, collection_names: list[str]) -> None:
+        """Display custom collections only when at least one is assigned."""
+        cleaned = [name.strip() for name in collection_names if name.strip()]
+        self.custom_collections_edit.setText(", ".join(cleaned))
+        self.custom_collections_edit.setVisible(bool(cleaned))
 
     @Slot()
     def _on_manage_collections_clicked(self) -> None:
@@ -527,7 +513,7 @@ class MovieDetailsDialog(QDialog):
         dialog = CollectionManagerDialog(self.controller, self.movie_name, parent=self)
         if dialog.exec():
             selected_names = dialog.get_selected_collection_names()
-            self.custom_collections_edit.setText(", ".join(selected_names))
+            self._update_custom_collections_display(selected_names)
 
     @Slot()
     def _on_search_tmdb_clicked(self) -> None:
