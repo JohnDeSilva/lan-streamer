@@ -117,6 +117,11 @@ def _migrate_columns_if_missing(engine: Engine) -> None:
                     logger.info(
                         "Migrated episodes table: added myanimelist_episode_number column"
                     )
+                if "jellyfin_id" not in existing_episodes_columns:
+                    connection_instance.exec_driver_sql(
+                        "ALTER TABLE episodes ADD COLUMN jellyfin_id VARCHAR"
+                    )
+                    logger.info("Migrated episodes table: added jellyfin_id column")
 
             cursor_movies = connection_instance.exec_driver_sql(
                 "PRAGMA table_info(movies)"
@@ -130,6 +135,11 @@ def _migrate_columns_if_missing(engine: Engine) -> None:
                     "ALTER TABLE movies ADD COLUMN myanimelist_anime_id INTEGER"
                 )
                 logger.info("Migrated movies table: added myanimelist_anime_id column")
+            if existing_movies_columns and "jellyfin_id" not in existing_movies_columns:
+                connection_instance.exec_driver_sql(
+                    "ALTER TABLE movies ADD COLUMN jellyfin_id VARCHAR"
+                )
+                logger.info("Migrated movies table: added jellyfin_id column")
             if existing_movies_columns:
                 connection_instance.exec_driver_sql(
                     "UPDATE movies "

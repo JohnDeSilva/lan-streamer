@@ -76,6 +76,8 @@ class AgentConfig:
         self.myanimelist_access_token: str = ""
         self.myanimelist_refresh_token: str = ""
         self.myanimelist_token_expires_at: float = 0.0
+        self.jellyfin_url: str = ""
+        self.jellyfin_api_key: str = ""
         self.database_path: str = str(self.data_directory / "library.db")
         self.log_directory: str = str(self.data_directory / "logs")
         self.cache_directory: str = str(self.data_directory / "cache")
@@ -104,6 +106,8 @@ class AgentConfig:
             "myanimelist_access_token": "",
             "myanimelist_refresh_token": "",
             "myanimelist_token_expires_at": 0.0,
+            "jellyfin_url": "",
+            "jellyfin_api_key": "",
             "database_path": str(self.data_directory / "library.db"),
             "log_directory": str(self.data_directory / "logs"),
             "cache_directory": str(self.data_directory / "cache"),
@@ -162,6 +166,8 @@ class AgentConfig:
             "myanimelist_access_token": self.myanimelist_access_token,
             "myanimelist_refresh_token": self.myanimelist_refresh_token,
             "myanimelist_token_expires_at": self.myanimelist_token_expires_at,
+            "jellyfin_url": self.jellyfin_url,
+            "jellyfin_api_key": self.jellyfin_api_key,
             "database_path": self.database_path,
             "log_directory": self.log_directory,
             "cache_directory": self.cache_directory,
@@ -390,6 +396,8 @@ def install_into_lan_streamer(config: AgentConfig) -> None:
         "lan_streamer.providers.opensubtitles_async",
         "lan_streamer.providers.myanimelist",
         "lan_streamer.providers.myanimelist_async",
+        "lan_streamer.providers.jellyfin",
+        "lan_streamer.providers.jellyfin_async",
         "lan_streamer.scanner.core",
     ]:
         loaded_module = sys.modules.get(module_name)

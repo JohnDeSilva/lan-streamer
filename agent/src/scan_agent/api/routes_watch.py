@@ -44,6 +44,28 @@ def _dispatch_mal_updates(result: dict[str, Any]) -> None:
         return
 
 
+def _dispatch_jellyfin_updates(result: dict[str, Any]) -> None:
+    """Trigger background Jellyfin watched-status updates if configured."""
+    jellyfin_updates = result.pop("jellyfin_updates", None)
+    if not isinstance(jellyfin_updates, list) or not jellyfin_updates:
+        return
+    try:
+        from lan_streamer.providers.jellyfin import trigger_jellyfin_push_async
+
+        logger.info(
+            "Dispatching %d Jellyfin watch update(s)",
+            len(jellyfin_updates),
+        )
+        trigger_jellyfin_push_async(jellyfin_updates)
+    except (ImportError, RuntimeError, ValueError, TypeError) as error:
+        logger.warning(
+            "Failed to dispatch %d Jellyfin watch update(s): %s",
+            len(jellyfin_updates),
+            error,
+        )
+        return
+
+
 @watch_router.get("/watch/{media_type}/{media_identifier}/state")
 def watch_state(
     media_type: str = Path(pattern="^(episode|movie|season|series)$"),
@@ -88,6 +110,7 @@ def create_watch_event(
         return result
     session.commit()
     _dispatch_mal_updates(result)
+    _dispatch_jellyfin_updates(result)
     progress_broker.publish("watch.updated", result)
     affected_episodes = result.get("affected_episodes")
     if isinstance(affected_episodes, list):
@@ -120,6 +143,7 @@ def sync_watch_events(
     updated_count = 0
     unmatched_paths: list[str] = []
     coalesced_mal_updates: dict[int, int] = {}
+    coalesced_jellyfin_updates: dict[tuple[str, int], dict[str, Any]] = {}
     events_to_publish: list[dict[str, Any]] = []
     for event_item in events:
         result = record_watch_event(
@@ -143,6 +167,15 @@ def sync_watch_events(
                 parsed_count = int(watched_episodes)
                 if parsed_count > coalesced_mal_updates.get(parsed_id, 0):
                     coalesced_mal_updates[parsed_id] = parsed_count
+        jellyfin_updates = result.pop("jellyfin_updates", None)
+        if isinstance(jellyfin_updates, list):
+            for jellyfin_item in jellyfin_updates:
+                if isinstance(jellyfin_item, dict):
+                    item_key = (
+                        str(jellyfin_item.get("media_type") or ""),
+                        int(jellyfin_item.get("media_id") or 0),
+                    )
+                    coalesced_jellyfin_updates[item_key] = jellyfin_item
         events_to_publish.append(result)
         affected_episodes = result.get("affected_episodes")
         if isinstance(affected_episodes, list):
@@ -167,6 +200,10 @@ def sync_watch_events(
         progress_broker.publish("watch.updated", publish_payload)
     if coalesced_mal_updates:
         _dispatch_mal_updates({"mal_updates": coalesced_mal_updates})
+    if coalesced_jellyfin_updates:
+        _dispatch_jellyfin_updates(
+            {"jellyfin_updates": list(coalesced_jellyfin_updates.values())}
+        )
     return {
         "status": "synced",
         "updated_count": updated_count,
