@@ -2,6 +2,7 @@
 Movie library persistence functions — load, save, and cleanup of Movie records.
 """
 
+import json
 import logging
 import time
 from pathlib import Path
@@ -79,8 +80,6 @@ def _apply_movie_fields(movie: Movie, movie_data: dict[str, Any]) -> bool:
         ("similar_movies_json", "similar_movies"),
     ]:
         if key in movie_data and isinstance(movie_data[key], list):
-            import json
-
             serialized = json.dumps(movie_data[key])
             if getattr(movie, attr) != serialized:
                 setattr(movie, attr, serialized)
