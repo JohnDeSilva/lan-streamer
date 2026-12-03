@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, Path, status
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
 
     from scan_agent.scan.progress import ProgressBroker
 
+logger = logging.getLogger(__name__)
 watch_router = APIRouter(tags=["watch"])
 
 
@@ -30,9 +32,15 @@ def _dispatch_mal_updates(result: dict[str, Any]) -> None:
     try:
         from lan_streamer.providers.myanimelist import trigger_mal_push_async
 
+        logger.info("Dispatching MyAnimeList watch updates: %s", mal_updates)
         for anime_id, watched_episodes in mal_updates.items():
             trigger_mal_push_async(int(anime_id), int(watched_episodes))
-    except ImportError, RuntimeError, ValueError, TypeError:
+    except (ImportError, RuntimeError, ValueError, TypeError) as error:
+        logger.warning(
+            "Failed to dispatch MyAnimeList watch updates %s: %s",
+            mal_updates,
+            error,
+        )
         return
 
 

@@ -205,9 +205,9 @@ def _apply_episode_fields(
 
     if "tmdb_episode_identifier" in episode_data:
         episode.tmdb_episode_identifier = episode_data.get("tmdb_episode_identifier")
-    if "myanimelist_anime_id" in episode_data:
+    if episode_data.get("myanimelist_anime_id") is not None:
         episode.myanimelist_anime_id = episode_data.get("myanimelist_anime_id")
-    if "myanimelist_episode_number" in episode_data:
+    if episode_data.get("myanimelist_episode_number") is not None:
         episode.myanimelist_episode_number = episode_data.get(
             "myanimelist_episode_number"
         )
@@ -489,7 +489,8 @@ def _upsert_seasons(
         season.overview = season_metadata.get("overview")
         season.poster_path = season_metadata.get("poster_path")
         season.tmdb_identifier = season_metadata.get("tmdb_identifier")
-        season.myanimelist_id = season_metadata.get("myanimelist_id")
+        if season_metadata.get("myanimelist_id") is not None:
+            season.myanimelist_id = season_metadata.get("myanimelist_id")
         season.air_date = season_metadata.get("air_date")
         season_episode_count, season_media_file_count = _upsert_episodes(
             connection, season, grouped_season.get("episodes", [])
@@ -570,7 +571,7 @@ def _apply_movie_fields(
     movie.poster_path = movie_data.get("poster_path")
     movie.backdrop_path = movie_data.get("backdrop_path")
     movie.tmdb_identifier = movie_data.get("tmdb_identifier")
-    if "myanimelist_anime_id" in movie_data:
+    if movie_data.get("myanimelist_anime_id") is not None:
         movie.myanimelist_anime_id = movie_data.get("myanimelist_anime_id")
     movie.year = movie_data.get("year")
     movie.runtime_seconds = movie_data.get("runtime") or movie_data.get("file_runtime")
@@ -2075,6 +2076,17 @@ def _collect_mal_watch_updates(
                 max_episode_number = int(episode_number)
         if max_episode_number > 0:
             updates[anime_id] = max_episode_number
+
+    if updates:
+        logger.info("Collected MyAnimeList watch updates: %s", updates)
+    elif (
+        (target_episode is not None and target_episode.watched)
+        or (target_movie is not None and target_movie.watched)
+        or any(ep.watched for ep in (affected_episodes or []))
+    ):
+        logger.debug(
+            "No MyAnimeList IDs mapped for watched item(s); skipping MAL update collection"
+        )
 
     return updates
 

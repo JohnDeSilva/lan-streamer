@@ -227,3 +227,347 @@ def test_mal_match_season_updates_season_and_episodes(tmp_path: Path) -> None:
         json={"anime_id": 123},
     )
     assert missing_resp.status_code == 404
+
+
+def test_watch_event_by_path_and_sync_trigger_mal_push(tmp_path: Path) -> None:
+    from sqlalchemy.orm import Session
+
+    client, _, engine = _build_test_client(tmp_path)
+
+    with Session(engine) as session:
+        lib = Library(name="Anime", media_type="anime", root_path="/media/anime")
+        session.add(lib)
+        session.flush()
+        series = Series(library_id=lib.id, name="Test Anime", folder_name="Test Anime")
+        session.add(series)
+        session.flush()
+        season = Season(
+            series_id=series.id,
+            season_number=1,
+            name="Season 1",
+            myanimelist_id=7777,
+        )
+        session.add(season)
+        session.flush()
+        ep1 = Episode(
+            season_id=season.id,
+            episode_number=1,
+            path="/media/anime/Test Anime/S01E01.mkv",
+        )
+        ep4 = Episode(
+            season_id=season.id,
+            episode_number=4,
+            path="/media/anime/Test Anime/S01E04.mkv",
+        )
+        session.add_all([ep1, ep4])
+        session.commit()
+
+    with patch(
+        "lan_streamer.providers.myanimelist.trigger_mal_push_async"
+    ) as mock_push:
+        resp = client.post(
+            "/api/v1/watch/events",
+            json={
+                "media_type": "episode",
+                "path": "/media/anime/Test Anime/S01E01.mkv",
+                "event": "complete",
+                "watched": True,
+            },
+        )
+        assert resp.status_code == 201
+        mock_push.assert_called_once_with(7777, 1)
+
+    with patch(
+        "lan_streamer.providers.myanimelist.trigger_mal_push_async"
+    ) as mock_push:
+        sync_resp = client.post(
+            "/api/v1/watch/sync",
+            json=[
+                {
+                    "media_type": "episode",
+                    "path": "/media/anime/Test Anime/S01E04.mkv",
+                    "event": "complete",
+                    "watched": True,
+                }
+            ],
+        )
+        assert sync_resp.status_code == 200
+        mock_push.assert_called_once_with(7777, 4)
+
+
+def test_upsert_library_preserves_existing_mal_mappings(tmp_path: Path) -> None:
+    from sqlalchemy.orm import Session
+
+    from scan_agent.db.repository import upsert_library
+
+    _, _, engine = _build_test_client(tmp_path)
+
+    with Session(engine) as session:
+        lib = Library(name="Anime", media_type="anime", root_path="/media/anime")
+        session.add(lib)
+        session.flush()
+        series = Series(library_id=lib.id, name="Test Anime", folder_name="Test Anime")
+        session.add(series)
+        session.flush()
+        season = Season(
+            series_id=series.id,
+            season_number=1,
+            name="Season 1",
+            myanimelist_id=8888,
+        )
+        session.add(season)
+        session.flush()
+        ep = Episode(
+            season_id=season.id,
+            episode_number=2,
+            path="/media/anime/Test Anime/S01E02.mkv",
+            myanimelist_anime_id=8888,
+            myanimelist_episode_number=14,
+        )
+        session.add(ep)
+        session.commit()
+
+        upsert_library(
+            session,
+            {
+                "name": "Anime",
+                "media_type": "anime",
+                "root_path": "/media/anime",
+                "items": {
+                    "Test Anime": {
+                        "metadata": {"name": "Test Anime"},
+                        "seasons": {
+                            "Season 1": {
+                                "metadata": {
+                                    "season_number": 1,
+                                    "myanimelist_id": None,
+                                },
+                                "episodes": [
+                                    {
+                                        "name": "Episode 2",
+                                        "episode_number": 2,
+                                        "path": "/media/anime/Test Anime/S01E02.mkv",
+                                        "myanimelist_anime_id": None,
+                                        "myanimelist_episode_number": None,
+                                    }
+                                ],
+                            }
+                        },
+                    }
+                },
+            },
+        )
+        session.commit()
+
+        refreshed_season = session.get(Season, season.id)
+        refreshed_ep = session.get(Episode, ep.id)
+        assert refreshed_season is not None
+        assert refreshed_season.myanimelist_id == 8888
+        assert refreshed_ep is not None
+        assert refreshed_ep.myanimelist_anime_id == 8888
+        assert refreshed_ep.myanimelist_episode_number == 14
+
+
+def test_watch_event_end_to_end_mal_push_with_agent_config_and_logs(
+    tmp_path: Path, caplog
+) -> None:
+    import threading
+
+    from lan_streamer.providers.myanimelist import myanimelist_client
+    from sqlalchemy.orm import Session
+
+    client, config, engine = _build_test_client(tmp_path)
+    config.set("myanimelist_client_id", "cid-123")
+    config.set("myanimelist_access_token", "tok-abc")
+
+    with Session(engine) as session:
+        lib = Library(name="Anime", media_type="anime", root_path="/media/anime")
+        session.add(lib)
+        session.flush()
+        series = Series(library_id=lib.id, name="Test Anime", folder_name="Test Anime")
+        session.add(series)
+        session.flush()
+        season = Season(
+            series_id=series.id,
+            season_number=1,
+            name="Season 1",
+            myanimelist_id=5555,
+        )
+        session.add(season)
+        session.flush()
+        ep = Episode(
+            season_id=season.id,
+            episode_number=3,
+            path="/media/anime/Test Anime/S01E03.mkv",
+            myanimelist_anime_id=5555,
+            myanimelist_episode_number=3,
+        )
+        session.add(ep)
+        session.commit()
+
+    called = threading.Event()
+    recorded_calls: list[tuple[int, int]] = []
+
+    def _fake_update(anime_id: int, num_watched: int, total_episodes: int = 0) -> bool:
+        recorded_calls.append((anime_id, num_watched))
+        called.set()
+        return True
+
+    with (
+        patch.object(
+            myanimelist_client, "update_watched_status", side_effect=_fake_update
+        ),
+        caplog.at_level("INFO"),
+    ):
+        resp = client.post(
+            "/api/v1/watch/events",
+            json={
+                "media_type": "episode",
+                "path": "/media/anime/Test Anime/S01E03.mkv",
+                "event": "complete",
+                "watched": True,
+            },
+        )
+        assert resp.status_code == 201
+        assert called.wait(timeout=2.0)
+
+    assert recorded_calls == [(5555, 3)]
+    assert "Collected MyAnimeList watch updates: {5555: 3}" in caplog.text
+    assert "Dispatching MyAnimeList watch updates: {5555: 3}" in caplog.text
+    assert "Triggering background MyAnimeList push for anime_id=5555" in caplog.text
+
+
+def test_watch_event_skips_mal_push_when_unauthenticated_and_logs(
+    tmp_path: Path, caplog
+) -> None:
+    from lan_streamer.providers.myanimelist import myanimelist_client
+    from sqlalchemy.orm import Session
+
+    client, _, engine = _build_test_client(tmp_path)
+
+    with Session(engine) as session:
+        lib = Library(name="Anime", media_type="anime", root_path="/media/anime")
+        session.add(lib)
+        session.flush()
+        series = Series(library_id=lib.id, name="Test Anime", folder_name="Test Anime")
+        session.add(series)
+        session.flush()
+        season = Season(
+            series_id=series.id,
+            season_number=1,
+            name="Season 1",
+            myanimelist_id=5555,
+        )
+        session.add(season)
+        session.flush()
+        ep = Episode(
+            season_id=season.id,
+            episode_number=2,
+            path="/media/anime/Test Anime/S01E02.mkv",
+        )
+        session.add(ep)
+        session.commit()
+
+    with (
+        patch.object(myanimelist_client, "update_watched_status") as mock_update,
+        caplog.at_level("INFO"),
+    ):
+        resp = client.post(
+            "/api/v1/watch/events",
+            json={
+                "media_type": "episode",
+                "path": "/media/anime/Test Anime/S01E02.mkv",
+                "event": "complete",
+                "watched": True,
+            },
+        )
+        assert resp.status_code == 201
+        mock_update.assert_not_called()
+
+    assert "Skipping MyAnimeList push for anime_id=5555" in caplog.text
+
+
+def test_watch_event_unwatched_movie_and_dispatch_error(tmp_path: Path, caplog) -> None:
+    from sqlalchemy.orm import Session
+
+    from scan_agent.db.models import Movie
+
+    client, _, engine = _build_test_client(tmp_path)
+
+    with Session(engine) as session:
+        lib = Library(name="Anime", media_type="anime", root_path="/media/anime")
+        session.add(lib)
+        session.flush()
+        series = Series(library_id=lib.id, name="Test Anime", folder_name="Test Anime")
+        session.add(series)
+        session.flush()
+        season = Season(
+            series_id=series.id,
+            season_number=1,
+            name="Season 1",
+            myanimelist_id=5555,
+        )
+        session.add(season)
+        session.flush()
+        ep = Episode(
+            season_id=season.id,
+            episode_number=1,
+            path="/media/anime/Test Anime/S01E01.mkv",
+            watched=True,
+        )
+        movie = Movie(
+            library_id=lib.id,
+            name="Anime Movie",
+            folder_name="Anime Movie",
+            path="/media/anime/Anime Movie/movie.mkv",
+            myanimelist_anime_id=4444,
+        )
+        session.add_all([ep, movie])
+        session.commit()
+
+    with patch(
+        "lan_streamer.providers.myanimelist.trigger_mal_push_async"
+    ) as mock_push:
+        resp_unwatched = client.post(
+            "/api/v1/watch/events",
+            json={
+                "media_type": "episode",
+                "path": "/media/anime/Test Anime/S01E01.mkv",
+                "event": "unwatched",
+                "watched": False,
+            },
+        )
+        assert resp_unwatched.status_code == 201
+        mock_push.assert_not_called()
+
+        resp_movie = client.post(
+            "/api/v1/watch/events",
+            json={
+                "media_type": "movie",
+                "path": "/media/anime/Anime Movie/movie.mkv",
+                "event": "complete",
+                "watched": True,
+            },
+        )
+        assert resp_movie.status_code == 201
+        mock_push.assert_called_once_with(4444, 1)
+
+    with (
+        patch(
+            "lan_streamer.providers.myanimelist.trigger_mal_push_async",
+            side_effect=RuntimeError("dispatch boom"),
+        ),
+        caplog.at_level("WARNING"),
+    ):
+        resp_err = client.post(
+            "/api/v1/watch/events",
+            json={
+                "media_type": "movie",
+                "path": "/media/anime/Anime Movie/movie.mkv",
+                "event": "complete",
+                "watched": True,
+            },
+        )
+        assert resp_err.status_code == 201
+
+    assert "Failed to dispatch MyAnimeList watch updates" in caplog.text
