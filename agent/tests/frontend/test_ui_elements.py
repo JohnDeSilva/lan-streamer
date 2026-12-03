@@ -247,6 +247,10 @@ def test_html_browse_tab_ui_elements() -> None:
         ("browseTypeSeries", "button"),
         ("browseTypeMovies", "button"),
         ("browseTypeAnime", "button"),
+        ("browseTypeCollections", "button"),
+        ("newCollectionName", "input"),
+        ("newCollectionOverview", "input"),
+        ("btnCreateCollection", "button"),
         ("browseSearch", "input"),
         ("browseLibrary", "select"),
         ("browseSort", "select"),
@@ -459,6 +463,8 @@ def test_all_app_get_element_by_id_references_exist_in_html() -> None:
         "btnOpenManualMapper",
         "btnToggleSeriesWatched",
         "btnToggleMovieWatched",
+        "btnSaveMovieCollections",
+        "movieCustomCollectionsInput",
     }
 
     static_referenced_identifiers = referenced_identifiers - dynamic_modal_elements

@@ -94,6 +94,12 @@ export const api = {
     },
     getMovieDetail: (id) => request(`/library/movies/${id}`),
 
+    // Collections
+    listCollections: () => request("/collections"),
+    createCollection: (payload) => request("/collections", { method: "POST", body: payload }),
+    deleteCollection: (id) => request(`/collections/${id}`, { method: "DELETE" }),
+    setMovieCollections: (payload) => request("/collections/movie", { method: "PUT", body: payload }),
+
     // Metadata Services
     searchMetadata: (query, mediaType) =>
         request(`/services/metadata/search?query=${encodeURIComponent(query)}&type=${mediaType}`),

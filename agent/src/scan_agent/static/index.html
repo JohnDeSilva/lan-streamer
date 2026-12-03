@@ -206,15 +206,16 @@
         <section id="tab-browse" class="tab-pane">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem; flex-wrap: wrap; gap: 1rem;">
                 <h2>Library Browser</h2>
-                <div style="display: flex; gap: 0.75rem;">
+                <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
                     <button id="browseTypeSeries" class="btn btn-primary">TV Series</button>
                     <button id="browseTypeMovies" class="btn btn-secondary">Movies</button>
                     <button id="browseTypeAnime" class="btn btn-secondary">Anime</button>
+                    <button id="browseTypeCollections" class="btn btn-secondary">Collections</button>
                 </div>
             </div>
 
             <div class="card">
-                <div class="form-row" style="flex-wrap: wrap;">
+                <div id="browseFiltersRow" class="form-row" style="flex-wrap: wrap;">
                     <div class="form-group" style="flex: 2; min-width: 200px;">
                         <label for="browseSearch">Search</label>
                         <input type="text" id="browseSearch" class="form-control" placeholder="Filter by title...">
@@ -246,6 +247,23 @@
                 </div>
 
                 <div id="mediaGrid" class="media-grid"></div>
+
+                <div id="collectionsPanel" style="display: none;">
+                    <div class="form-row" style="align-items: flex-end; gap: 0.75rem; margin-bottom: 1.25rem; flex-wrap: wrap;">
+                        <div class="form-group" style="flex: 1.5; min-width: 200px; margin-bottom: 0;">
+                            <label for="newCollectionName">New Custom Collection</label>
+                            <input type="text" id="newCollectionName" class="form-control" placeholder="Collection name...">
+                        </div>
+                        <div class="form-group" style="flex: 2; min-width: 220px; margin-bottom: 0;">
+                            <label for="newCollectionOverview">Overview (optional)</label>
+                            <input type="text" id="newCollectionOverview" class="form-control" placeholder="Short description...">
+                        </div>
+                        <div class="form-group" style="margin-bottom: 0;">
+                            <button type="button" id="btnCreateCollection" class="btn btn-primary">+ Create Collection</button>
+                        </div>
+                    </div>
+                    <div id="collectionsList"></div>
+                </div>
             </div>
         </section>
 
