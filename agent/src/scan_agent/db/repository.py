@@ -29,8 +29,10 @@ from scan_agent.db.models import (
     CustomCollectionItem,
     Episode,
     Library,
+    MediaCast,
     MediaFile,
     Movie,
+    Person,
     ScanJob,
     Season,
     Series,
@@ -1329,6 +1331,7 @@ def load_library_dict(
                 selectinload(Movie.custom_collection_items).selectinload(
                     CustomCollectionItem.collection
                 ),
+                selectinload(Movie.media_cast).selectinload(MediaCast.person),
             )
         ).all()
         return {movie.folder_name: _movie_to_scanner_dict(movie) for movie in movies}
@@ -1338,7 +1341,8 @@ def load_library_dict(
         .options(
             selectinload(Series.seasons)
             .selectinload(Season.episodes)
-            .selectinload(Episode.media_files)
+            .selectinload(Episode.media_files),
+            selectinload(Series.media_cast).selectinload(MediaCast.person),
         )
     ).all()
     from lan_streamer.scanner.core import merge_series_data
@@ -1353,6 +1357,38 @@ def load_library_dict(
         else:
             exported_series[series.folder_name] = series_dict
     return exported_series
+
+
+def _serialize_media_cast(instance: Series | Movie) -> list[dict[str, Any]]:
+    """Serialize loaded ``media_cast`` rows on a :class:`Series` or :class:`Movie`."""
+    from sqlalchemy import inspect as sqlalchemy_inspect
+
+    if "media_cast" in sqlalchemy_inspect(instance).unloaded:
+        return []
+    sorted_cast = sorted(
+        instance.media_cast,
+        key=lambda cast_row: (cast_row.sort_order or 0, cast_row.id),
+    )
+    serialized: list[dict[str, Any]] = []
+    for cast_row in sorted_cast:
+        person = cast_row.person
+        if person is None:
+            continue
+        serialized.append(
+            {
+                "person_id": person.id,
+                "tmdb_identifier": person.tmdb_identifier,
+                "name": person.name,
+                "profile_path": person.profile_path or "",
+                "role": cast_row.role,
+                "character": cast_row.character or "",
+                "job": cast_row.job or "",
+                "department": cast_row.department or "",
+                "sort_order": cast_row.sort_order,
+                "tmdb_credit_id": cast_row.tmdb_credit_id or "",
+            }
+        )
+    return serialized
 
 
 def _series_to_scanner_dict(series: Series) -> dict[str, Any]:
@@ -1401,6 +1437,7 @@ def _series_to_scanner_dict(series: Series) -> dict[str, Any]:
             "last_scanned_mtime": series.last_modified,
         },
         "seasons": seasons,
+        "cast": _serialize_media_cast(series),
         "tmdb_identifier": series.tmdb_identifier,
         "jellyfin_id": None,
         "myanimelist_id": None,
@@ -1645,6 +1682,7 @@ def _movie_to_scanner_dict(movie: Movie) -> dict[str, Any]:
         if movie.similar_movies_json
         else [],
         "custom_collections": custom_collections,
+        "cast": _serialize_media_cast(movie),
         "watched": movie.watched,
         "last_played_position": movie.resume_position_seconds,
         "last_played_at": movie.last_played_at,
@@ -3508,3 +3546,176 @@ def set_movie_custom_collections(
         "library_id": movie.library_id,
         "custom_collections": assigned,
     }
+
+
+_CAST_JOB_TO_ROLE: dict[str, str] = {
+    "Director": "director",
+    "Writer": "writer",
+    "Screenplay": "writer",
+    "Story": "writer",
+    "Producer": "producer",
+    "Executive Producer": "producer",
+    "Creator": "creator",
+}
+
+
+def get_or_create_person(
+    connection: Session,
+    *,
+    tmdb_identifier: int | None,
+    name: str,
+    profile_path: str | None = None,
+) -> Person:
+    """Return an existing :class:`Person` by TMDB ID or name, or create one."""
+    person: Person | None = None
+    if tmdb_identifier is not None:
+        person = connection.scalar(
+            select(Person).where(Person.tmdb_identifier == tmdb_identifier)
+        )
+    if person is None:
+        person = connection.scalar(select(Person).where(Person.name == name))
+
+    if person is not None:
+        if profile_path and not person.profile_path:
+            person.profile_path = profile_path
+        if tmdb_identifier is not None and person.tmdb_identifier is None:
+            person.tmdb_identifier = tmdb_identifier
+        return person
+
+    person = Person(
+        tmdb_identifier=tmdb_identifier,
+        name=name,
+        profile_path=profile_path,
+        updated_at=time.time(),
+    )
+    connection.add(person)
+    connection.flush()
+    return person
+
+
+def sync_media_cast_from_tmdb_credits(
+    connection: Session,
+    credits_data: dict[str, Any],
+    *,
+    series_id: int | None = None,
+    movie_id: int | None = None,
+    profile_downloader: Any = None,
+    max_cast: int = 20,
+    max_crew: int = 10,
+) -> int:
+    """Replace and store TMDB credits in ``people`` and ``media_cast``."""
+    if series_id is not None:
+        connection.execute(delete(MediaCast).where(MediaCast.series_id == series_id))
+    elif movie_id is not None:
+        connection.execute(delete(MediaCast).where(MediaCast.movie_id == movie_id))
+    else:
+        return 0
+
+    raw_entries: list[tuple[dict[str, Any], str, str | None, str | None, int]] = []
+    for index, member in enumerate((credits_data.get("cast") or [])[:max_cast]):
+        if isinstance(member, dict) and member.get("name"):
+            raw_entries.append(
+                (
+                    member,
+                    "actor",
+                    member.get("character"),
+                    None,
+                    member.get("order", index),
+                )
+            )
+
+    crew_index = 0
+    for member in credits_data.get("crew") or []:
+        if crew_index >= max_crew:
+            break
+        if not isinstance(member, dict) or not member.get("name"):
+            continue
+        job = str(member.get("job") or "")
+        role = _CAST_JOB_TO_ROLE.get(job)
+        if role is None:
+            continue
+        raw_entries.append((member, role, None, job, crew_index))
+        crew_index += 1
+
+    seen_keys: set[tuple[int, str, str]] = set()
+    stored_count = 0
+    for member, role, character, job, sort_order in raw_entries:
+        raw_tmdb_id = member.get("id")
+        person_tmdb_id = int(raw_tmdb_id) if isinstance(raw_tmdb_id, int) else None
+        raw_profile = str(member.get("profile_path") or "").strip()
+        resolved_profile: str | None = raw_profile or None
+        if raw_profile and callable(profile_downloader):
+            downloaded = profile_downloader(raw_profile, person_tmdb_id)
+            if downloaded:
+                resolved_profile = str(downloaded)
+
+        person = get_or_create_person(
+            connection,
+            tmdb_identifier=person_tmdb_id,
+            name=str(member["name"]),
+            profile_path=resolved_profile,
+        )
+        credit_id = str(member.get("credit_id") or "")
+        dedup_key = (person.id, role, credit_id)
+        if dedup_key in seen_keys:
+            continue
+        seen_keys.add(dedup_key)
+
+        connection.add(
+            MediaCast(
+                person_id=person.id,
+                series_id=series_id,
+                movie_id=movie_id,
+                role=role,
+                character=character,
+                job=job,
+                department=member.get("department"),
+                sort_order=int(sort_order) if isinstance(sort_order, int) else 0,
+                tmdb_credit_id=credit_id or None,
+            )
+        )
+        stored_count += 1
+
+    connection.commit()
+    return stored_count
+
+
+def list_media_needing_cast(
+    connection: Session, library_id: int, media_type: str
+) -> list[tuple[int, int]]:
+    """Return ``(db_id, tmdb_identifier)`` pairs for items without ``media_cast`` rows."""
+    results: list[tuple[int, int]] = []
+    if media_type == "movie":
+        rows = connection.execute(
+            select(Movie.id, Movie.tmdb_identifier).where(
+                Movie.library_id == library_id,
+                Movie.tmdb_identifier.is_not(None),
+                ~Movie.id.in_(
+                    select(MediaCast.movie_id).where(MediaCast.movie_id.is_not(None))
+                ),
+            )
+        ).all()
+        for row_id, raw_tmdb in rows:
+            try:
+                if raw_tmdb is not None:
+                    results.append((row_id, int(raw_tmdb)))
+            except TypeError, ValueError:
+                continue
+        return results
+
+    rows = connection.execute(
+        select(Series.id, Series.tmdb_identifier).where(
+            Series.library_id == library_id,
+            Series.tmdb_identifier.is_not(None),
+            ~Series.id.in_(
+                select(MediaCast.series_id).where(MediaCast.series_id.is_not(None))
+            ),
+        )
+    ).all()
+    for row_id, raw_tmdb in rows:
+        try:
+            if raw_tmdb is not None:
+                results.append((row_id, int(raw_tmdb)))
+        except TypeError, ValueError:
+            continue
+    return results

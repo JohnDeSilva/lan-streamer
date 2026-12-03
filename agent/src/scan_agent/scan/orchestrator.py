@@ -15,9 +15,11 @@ from scan_agent.db.connection import get_session
 from scan_agent.db.models import ScanJob
 from scan_agent.db.repository import (
     get_or_create_library,
+    list_media_needing_cast,
     load_library_dict,
     preserve_live_watch_state,
     record_missing_files,
+    sync_media_cast_from_tmdb_credits,
     upsert_library,
 )
 from scan_agent.db.serializers import scan_job_to_dict
@@ -474,6 +476,7 @@ class ScanOrchestrator:
                 },
             )
             missing_count = record_missing_files(session, library_row.id, result)
+        self._populate_missing_cast(library_row.id, media_type)
         stats["missing_files"] = missing_count
         stats["unavailable_directories"] = list(result.unavailable_directories)
         self._progress_broker.publish(
@@ -490,6 +493,61 @@ class ScanOrchestrator:
             f"{stats.get('episodes', 0)} episodes, {stats.get('movies', 0)} movies."
         )
         return stats
+
+    def _populate_missing_cast(self, library_id: int, media_type: str) -> None:
+        """Fetch and store TMDB credits for newly scanned items missing cast rows."""
+        with get_session(self._engine) as session:
+            pending = list_media_needing_cast(session, library_id, media_type)
+        if not pending:
+            return
+
+        from lan_streamer.providers.tmdb import tmdb_client
+
+        if not tmdb_client.is_configured():
+            return
+
+        def _download_profile(profile_path: str, person_tmdb_id: int | None) -> str:
+            if person_tmdb_id is None:
+                return ""
+            return str(
+                tmdb_client.download_and_cache_profile(profile_path, person_tmdb_id)
+                or ""
+            )
+
+        for db_id, tmdb_id in pending:
+            if self._is_interrupted.is_set():
+                break
+            try:
+                credits_data = (
+                    tmdb_client.get_movie_credits(tmdb_id)
+                    if media_type == "movie"
+                    else tmdb_client.get_series_credits(tmdb_id)
+                )
+                if not credits_data:
+                    continue
+                with get_session(self._engine) as session:
+                    if media_type == "movie":
+                        sync_media_cast_from_tmdb_credits(
+                            session,
+                            credits_data,
+                            movie_id=db_id,
+                            profile_downloader=_download_profile,
+                        )
+                    else:
+                        sync_media_cast_from_tmdb_credits(
+                            session,
+                            credits_data,
+                            series_id=db_id,
+                            profile_downloader=_download_profile,
+                        )
+            except (OSError, RuntimeError, ValueError, TypeError) as error:
+                logger.warning(
+                    "Failed fetching cast for %s id=%s (tmdb=%s): %s",
+                    media_type,
+                    db_id,
+                    tmdb_id,
+                    error,
+                )
 
     # ------------------------------------------------------------------
     # Callbacks
