@@ -1262,5 +1262,85 @@ class ScanAgentClient:
         data = response.json()
         return dict(data) if isinstance(data, dict) else {}
 
+    def fetch_custom_collections(
+        self, agent_url: str, timeout: float = 10.0
+    ) -> list[dict[str, Any]]:
+        """Fetch all custom movie collections from a remote scan agent."""
+        normalized_url = normalize_agent_url(agent_url)
+        target_endpoint = f"{normalized_url}/api/v1/collections"
+        try:
+            response = requests.get(
+                target_endpoint, headers=self._headers, timeout=timeout
+            )
+        except requests.RequestException as error:
+            raise ScanAgentConnectionError(
+                f"Could not fetch collections from '{agent_url}': {error}"
+            ) from error
+        if response.status_code != 200:
+            raise ScanAgentConnectionError(
+                f"Scan agent at '{agent_url}' returned HTTP {response.status_code}: {response.text}"
+            )
+        payload = response.json()
+        collections = (
+            payload.get("collections", []) if isinstance(payload, dict) else []
+        )
+        return list(collections) if isinstance(collections, list) else []
+
+    def delete_custom_collection(
+        self, agent_url: str, collection_id: int, timeout: float = 10.0
+    ) -> bool:
+        """Delete a custom collection on a remote scan agent."""
+        normalized_url = normalize_agent_url(agent_url)
+        target_endpoint = f"{normalized_url}/api/v1/collections/{int(collection_id)}"
+        try:
+            response = requests.delete(
+                target_endpoint, headers=self._headers, timeout=timeout
+            )
+        except requests.RequestException as error:
+            raise ScanAgentConnectionError(
+                f"Could not delete collection on '{agent_url}': {error}"
+            ) from error
+        if response.status_code == 404:
+            return False
+        if response.status_code != 200:
+            raise ScanAgentConnectionError(
+                f"Scan agent at '{agent_url}' returned HTTP {response.status_code}: {response.text}"
+            )
+        return True
+
+    def set_movie_custom_collections(
+        self,
+        agent_url: str,
+        collection_names: list[str],
+        movie_id: int | None = None,
+        movie_path: str | None = None,
+        movie_name: str | None = None,
+        timeout: float = 10.0,
+    ) -> dict[str, Any]:
+        """Set custom collection memberships for a movie on a remote scan agent."""
+        normalized_url = normalize_agent_url(agent_url)
+        target_endpoint = f"{normalized_url}/api/v1/collections/movie"
+        payload: dict[str, Any] = {"collection_names": list(collection_names)}
+        if movie_id is not None:
+            payload["movie_id"] = int(movie_id)
+        if movie_path:
+            payload["movie_path"] = movie_path
+        if movie_name:
+            payload["movie_name"] = movie_name
+        try:
+            response = requests.put(
+                target_endpoint, json=payload, headers=self._headers, timeout=timeout
+            )
+        except requests.RequestException as error:
+            raise ScanAgentConnectionError(
+                f"Could not update movie collections on '{agent_url}': {error}"
+            ) from error
+        if response.status_code != 200:
+            raise ScanAgentConnectionError(
+                f"Scan agent at '{agent_url}' returned HTTP {response.status_code}: {response.text}"
+            )
+        data = response.json()
+        return dict(data) if isinstance(data, dict) else {}
+
 
 scan_agent_client = ScanAgentClient()

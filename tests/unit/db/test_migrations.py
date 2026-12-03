@@ -720,3 +720,67 @@ def test_add_movie_collection_fields_migration(tmp_path) -> None:
             == "Dune"
         )
     engine.dispose()
+
+
+def test_add_custom_collections_tables_migration(tmp_path) -> None:
+    """Upgrade to 6185cb090874 creates custom_collections and custom_collection_items."""
+    db_path = tmp_path / "test_custom_collections_mig.db"
+    alembic_cfg = Config("alembic.ini")
+    alembic_cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_path}")
+
+    command.upgrade(alembic_cfg, "c3325cfe693f")
+
+    engine = sa.create_engine(f"sqlite:///{db_path}")
+    movie_id = b"movie_cust_col01"
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO movies (id, library_name, name, year) "
+                "VALUES (:id, 'Movies', 'Blade Runner', 1982)"
+            ),
+            {"id": movie_id},
+        )
+
+    command.upgrade(alembic_cfg, "6185cb090874")
+
+    with engine.begin() as conn:
+        inspector = sa.inspect(conn)
+        tables = set(inspector.get_table_names())
+        assert "custom_collections" in tables
+        assert "custom_collection_items" in tables
+
+        collection_id = b"cust_col_uuid_01"
+        item_id = b"cust_item_uuid01"
+        conn.execute(
+            sa.text(
+                "INSERT INTO custom_collections (id, name, created_at) "
+                "VALUES (:id, 'Sci-Fi Classics', 1700000000)"
+            ),
+            {"id": collection_id},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO custom_collection_items (id, collection_id, movie_id, sort_order) "
+                "VALUES (:id, :cid, :mid, 0)"
+            ),
+            {"id": item_id, "cid": collection_id, "mid": movie_id},
+        )
+        count = conn.execute(
+            sa.text("SELECT COUNT(*) FROM custom_collection_items")
+        ).scalar()
+        assert count == 1
+
+    command.downgrade(alembic_cfg, "c3325cfe693f")
+    with engine.connect() as conn:
+        inspector = sa.inspect(conn)
+        tables = set(inspector.get_table_names())
+        assert "custom_collections" not in tables
+        assert "custom_collection_items" not in tables
+        assert (
+            conn.execute(
+                sa.text("SELECT name FROM movies WHERE id = :id"),
+                {"id": movie_id},
+            ).scalar()
+            == "Blade Runner"
+        )
+    engine.dispose()

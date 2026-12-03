@@ -803,6 +803,21 @@ class MovieDetailView(QWidget):
             ):
                 return
 
+        custom_collections = current_movie_record.get("custom_collections") or []
+        if isinstance(custom_collections, list) and custom_collections:
+            first_custom = next(
+                (
+                    str(entry.get("name") or "").strip()
+                    for entry in custom_collections
+                    if isinstance(entry, dict) and entry.get("name")
+                ),
+                "",
+            )
+            if first_custom and self._populate_custom_collection_cards(
+                current_movie_name, first_custom
+            ):
+                return
+
         current_genres = {
             part.strip().lower()
             for part in str(current_movie_record.get("genre") or "").split(",")
@@ -955,6 +970,46 @@ class MovieDetailView(QWidget):
             or "In This Collection"
         )
         self._related_header.setText(header_title)
+        self._related_header.setVisible(True)
+        self._related_scroll.setVisible(True)
+        return True
+
+    def _populate_custom_collection_cards(
+        self, current_movie_name: str, custom_collection_name: str
+    ) -> bool:
+        """Render cards for movies sharing *custom_collection_name*."""
+        target_lower = custom_collection_name.strip().lower()
+        matches: list[tuple[int, str, dict[str, Any]]] = []
+        for (
+            candidate_name,
+            candidate_record,
+        ) in self.controller.cached_library_data.items():
+            if candidate_name == current_movie_name or not isinstance(
+                candidate_record, dict
+            ):
+                continue
+            if "seasons" in candidate_record:
+                continue
+            if any(
+                str(entry.get("name") or "").strip().lower() == target_lower
+                for entry in (candidate_record.get("custom_collections") or [])
+                if isinstance(entry, dict)
+            ):
+                release_year = int(candidate_record.get("year") or 9999)
+                matches.append((release_year, candidate_name, candidate_record))
+
+        if not matches:
+            return False
+
+        matches.sort(key=lambda entry: (entry[0], entry[1].lower()))
+        for _, candidate_name, candidate_record in matches:
+            self._add_related_movie_card(
+                display_title=str(candidate_record.get("tmdb_name") or candidate_name),
+                poster_path=str(candidate_record.get("poster_path") or ""),
+                library_movie_name=candidate_name,
+            )
+
+        self._related_header.setText(custom_collection_name)
         self._related_header.setVisible(True)
         self._related_scroll.setVisible(True)
         return True

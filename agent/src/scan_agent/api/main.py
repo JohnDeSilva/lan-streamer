@@ -11,6 +11,7 @@ from fastapi import FastAPI
 
 from scan_agent import __version__
 from scan_agent.api.routes_browse import browse_router
+from scan_agent.api.routes_collections import collections_router
 from scan_agent.api.routes_core import (
     config_router,
     health_router,
@@ -165,6 +166,7 @@ def create_app(
     application.include_router(scan_router, prefix=_API_PREFIX)
     application.include_router(events_router, prefix=_API_PREFIX)
     application.include_router(browse_router, prefix=_API_PREFIX)
+    application.include_router(collections_router, prefix=_API_PREFIX)
     application.include_router(metadata_router, prefix=_API_PREFIX)
     application.include_router(rename_router, prefix=_API_PREFIX)
     application.include_router(subtitles_router, prefix=_API_PREFIX)

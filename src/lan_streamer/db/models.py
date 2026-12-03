@@ -537,6 +537,12 @@ class Movie(CompatibilityMixin, Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    custom_collection_items: Mapped[list[CustomCollectionItem]] = relationship(
+        "CustomCollectionItem",
+        back_populates="movie",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
     __table_args__ = (
         Index("idx_movies_jellyfin_id", "jellyfin_id"),
@@ -898,3 +904,54 @@ def receive_before_insert_update_file_mapping(
         movie = session.get(Movie, target.movie_id)
         if movie:
             target.movie_name = movie.name
+
+
+class CustomCollection(Base):
+    """User-defined movie collection supporting many-to-many membership."""
+
+    __tablename__ = "custom_collections"
+
+    id: Mapped[str] = mapped_column(UUIDBLOB, primary_key=True, default=_new_uuid_str)
+    name: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    overview: Mapped[str | None] = mapped_column(String, nullable=True)
+    poster_path: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    items: Mapped[list[CustomCollectionItem]] = relationship(
+        "CustomCollectionItem",
+        back_populates="collection",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class CustomCollectionItem(Base):
+    """Junction entry linking a :class:`CustomCollection` to a :class:`Movie`."""
+
+    __tablename__ = "custom_collection_items"
+
+    id: Mapped[str] = mapped_column(UUIDBLOB, primary_key=True, default=_new_uuid_str)
+    collection_id: Mapped[str] = mapped_column(
+        UUIDBLOB,
+        ForeignKey("custom_collections.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    movie_id: Mapped[str] = mapped_column(
+        UUIDBLOB,
+        ForeignKey("movies.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    collection: Mapped[CustomCollection] = relationship(
+        "CustomCollection", back_populates="items"
+    )
+    movie: Mapped[Movie] = relationship(
+        "Movie", back_populates="custom_collection_items"
+    )
+
+    __table_args__ = (
+        UniqueConstraint("collection_id", "movie_id", name="uq_custom_collection_item"),
+    )

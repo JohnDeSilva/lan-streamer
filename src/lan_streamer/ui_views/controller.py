@@ -423,6 +423,7 @@ class Controller(QObject):
             and (
                 movie_data.get("collection_identifier")
                 or str(movie_data.get("collection_name") or "").strip()
+                or bool(movie_data.get("custom_collections"))
             )
         }
         self._cache_series_metrics()
@@ -432,6 +433,276 @@ class Controller(QObject):
 
         self.status_changed.emit("Movie collections loaded successfully.")
         self.library_loaded.emit()
+
+    def _resolve_movie_collection_targets(
+        self, movie_name: str
+    ) -> tuple[str, list[str], dict[str, Any]]:
+        """Return (owning_library_name, agent_urls, movie_record) for a movie."""
+        from lan_streamer.system.config import get_library_sources
+
+        movie_record = self.cached_library_data.get(movie_name, {})
+        origin_libraries = (
+            movie_record.get("_origin_libraries")
+            if isinstance(movie_record, dict)
+            else None
+        ) or []
+        owning_library = (
+            str(origin_libraries[0])
+            if origin_libraries
+            else (
+                self.current_library_name
+                if self.current_library_name != "Movie Collections"
+                else ""
+            )
+        )
+        agent_urls: list[str] = []
+        library_config = self._config.libraries.get(owning_library, {})
+        for source_entry in get_library_sources(library_config):
+            if source_entry.get("type") == "agent" and source_entry.get("agent_url"):
+                agent_url = str(source_entry["agent_url"]).strip()
+                if agent_url and agent_url not in agent_urls:
+                    agent_urls.append(agent_url)
+        return (
+            owning_library,
+            agent_urls,
+            (movie_record if isinstance(movie_record, dict) else {}),
+        )
+
+    def load_collections_for_movie_async(
+        self,
+        movie_name: str,
+        on_loaded: Any,
+        on_error: Any,
+    ) -> None:
+        """Load all custom collections and current memberships for *movie_name*."""
+        owning_library, agent_urls, movie_record = (
+            self._resolve_movie_collection_targets(movie_name)
+        )
+        assigned_names = [
+            str(entry.get("name") or "").strip()
+            for entry in (movie_record.get("custom_collections") or [])
+            if isinstance(entry, dict) and entry.get("name")
+        ]
+
+        def _fetch() -> tuple[list[dict[str, Any]], list[str]]:
+            from lan_streamer.db.queries_collections import get_all_custom_collections
+            from lan_streamer.services.scan_agent_client import scan_agent_client
+
+            collections_by_lower: dict[str, dict[str, Any]] = {}
+            if not self._is_pure_remote_library(owning_library):
+                for entry in get_all_custom_collections():
+                    key = str(entry.get("name") or "").strip().lower()
+                    if key:
+                        collections_by_lower[key] = entry
+            for agent_url in agent_urls:
+                try:
+                    for entry in scan_agent_client.fetch_custom_collections(agent_url):
+                        key = str(entry.get("name") or "").strip().lower()
+                        if key and key not in collections_by_lower:
+                            collections_by_lower[key] = entry
+                except (OSError, RuntimeError, ValueError) as error:
+                    logger.warning(
+                        "Failed fetching custom collections from '%s': %s",
+                        agent_url,
+                        error,
+                    )
+            sorted_collections = sorted(
+                collections_by_lower.values(),
+                key=lambda entry: str(entry.get("name") or "").lower(),
+            )
+            return sorted_collections, assigned_names
+
+        self._run_collection_task(_fetch, on_loaded, on_error, "load_collections")
+
+    def save_movie_custom_collections_async(
+        self,
+        movie_name: str,
+        collection_names: list[str],
+        on_saved: Any,
+        on_error: Any,
+    ) -> None:
+        """Persist updated custom collection memberships for *movie_name*."""
+        owning_library, agent_urls, movie_record = (
+            self._resolve_movie_collection_targets(movie_name)
+        )
+        movie_path = str(movie_record.get("path") or "")
+        movie_id = movie_record.get("id")
+        is_pure_remote = self._is_pure_remote_library(owning_library)
+
+        def _save() -> list[dict[str, Any]]:
+            from lan_streamer.db.queries_collections import (
+                set_movie_custom_collections,
+            )
+            from lan_streamer.services.scan_agent_client import scan_agent_client
+
+            updated: list[dict[str, Any]] = []
+            if not is_pure_remote and owning_library:
+                updated = set_movie_custom_collections(
+                    movie_name, owning_library, collection_names
+                )
+            for agent_url in agent_urls:
+                response = scan_agent_client.set_movie_custom_collections(
+                    agent_url,
+                    collection_names=collection_names,
+                    movie_id=int(movie_id) if isinstance(movie_id, int) else None,
+                    movie_path=movie_path or None,
+                    movie_name=movie_name,
+                )
+                agent_assigned = response.get("custom_collections")
+                if isinstance(agent_assigned, list):
+                    updated = agent_assigned
+            if not updated and collection_names:
+                updated = [
+                    {"id": name, "name": name, "sort_order": index}
+                    for index, name in enumerate(collection_names)
+                ]
+            return updated
+
+        def _after_save(updated_collections: list[dict[str, Any]]) -> None:
+            if movie_name in self.cached_library_data and isinstance(
+                self.cached_library_data[movie_name], dict
+            ):
+                self.cached_library_data[movie_name]["custom_collections"] = list(
+                    updated_collections
+                )
+            if owning_library in self._remote_library_memory_cache:
+                remote_entry = self._remote_library_memory_cache[owning_library].get(
+                    movie_name
+                )
+                if isinstance(remote_entry, dict):
+                    remote_entry["custom_collections"] = list(updated_collections)
+            if self.current_tab_name == "Movie Collections":
+                self.load_movie_collections_tab(reset_selection=False)
+            else:
+                self.library_loaded.emit()
+            on_saved(updated_collections)
+
+        self._run_collection_task(_save, _after_save, on_error, "save_collections")
+
+    def delete_custom_collection_async(
+        self,
+        collection_name: str,
+        on_deleted: Any = None,
+        on_error: Any = None,
+    ) -> None:
+        """Delete a custom collection locally and on any configured movie agents."""
+        from lan_streamer.system.config import get_library_sources
+
+        agent_urls: list[str] = []
+        for library_info in self._config.libraries.values():
+            if (
+                not isinstance(library_info, dict)
+                or library_info.get("type") != "movie"
+            ):
+                continue
+            for source_entry in get_library_sources(library_info):
+                if source_entry.get("type") == "agent" and source_entry.get(
+                    "agent_url"
+                ):
+                    url = str(source_entry["agent_url"]).strip()
+                    if url and url not in agent_urls:
+                        agent_urls.append(url)
+
+        def _delete() -> bool:
+            from lan_streamer.db.queries_collections import delete_custom_collection
+            from lan_streamer.services.scan_agent_client import scan_agent_client
+
+            deleted = delete_custom_collection(collection_name)
+            for agent_url in agent_urls:
+                try:
+                    for entry in scan_agent_client.fetch_custom_collections(agent_url):
+                        if (
+                            str(entry.get("name") or "").strip().lower()
+                            == collection_name.strip().lower()
+                            and entry.get("id") is not None
+                        ):
+                            scan_agent_client.delete_custom_collection(
+                                agent_url, int(entry["id"])
+                            )
+                            deleted = True
+                except (OSError, RuntimeError, ValueError) as error:
+                    logger.warning(
+                        "Failed deleting custom collection '%s' on '%s': %s",
+                        collection_name,
+                        agent_url,
+                        error,
+                    )
+            return deleted
+
+        def _after_delete(deleted: bool) -> None:
+            for movie_record in self.cached_library_data.values():
+                if isinstance(movie_record, dict) and isinstance(
+                    movie_record.get("custom_collections"), list
+                ):
+                    movie_record["custom_collections"] = [
+                        entry
+                        for entry in movie_record["custom_collections"]
+                        if str(entry.get("name") or "").strip().lower()
+                        != collection_name.strip().lower()
+                    ]
+            for remote_library in self._remote_library_memory_cache.values():
+                for movie_record in remote_library.values():
+                    if isinstance(movie_record, dict) and isinstance(
+                        movie_record.get("custom_collections"), list
+                    ):
+                        movie_record["custom_collections"] = [
+                            entry
+                            for entry in movie_record["custom_collections"]
+                            if str(entry.get("name") or "").strip().lower()
+                            != collection_name.strip().lower()
+                        ]
+            if self.current_tab_name == "Movie Collections":
+                self.load_movie_collections_tab(reset_selection=False)
+            else:
+                self.library_loaded.emit()
+            if callable(on_deleted):
+                on_deleted(deleted)
+
+        self._run_collection_task(
+            _delete,
+            _after_delete,
+            on_error or self.status_changed.emit,
+            "delete_collection",
+        )
+
+    def _run_collection_task(
+        self,
+        worker_fn: Any,
+        on_success: Any,
+        on_error: Any,
+        task_name: str,
+    ) -> None:
+        """Run a blocking collection DB/agent call off the Qt main thread."""
+        try:
+            asyncio.get_running_loop()
+            has_loop = True
+        except RuntimeError:
+            has_loop = False
+
+        if not has_loop:
+            try:
+                result = worker_fn()
+            except (OSError, RuntimeError, ValueError) as error:
+                on_error(str(error))
+                return
+            if isinstance(result, tuple):
+                on_success(*result)
+            else:
+                on_success(result)
+            return
+
+        async def _execute() -> None:
+            try:
+                result = await asyncio.to_thread(worker_fn)
+            except (OSError, RuntimeError, ValueError) as error:
+                on_error(str(error))
+                return
+            if isinstance(result, tuple):
+                on_success(*result)
+            else:
+                on_success(result)
+
+        self.async_task_manager.create_task(_execute(), name=task_name)
 
     def _is_pure_remote_library(self, library_name: str | None) -> bool:
         """Return True when *library_name* is a pure remote scan-agent library."""
