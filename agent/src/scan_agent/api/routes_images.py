@@ -49,6 +49,13 @@ def get_poster_image(
             str(direct_cache_file), media_type=media_type or "image/jpeg"
         )
 
+    people_cache_file = cache_directory / "people" / target_path.name
+    if people_cache_file.is_file():
+        media_type, _ = mimetypes.guess_type(str(people_cache_file))
+        return FileResponse(
+            str(people_cache_file), media_type=media_type or "image/jpeg"
+        )
+
     # 3. Check if TMDB client has it cached or can download it if it's a TMDB path
     try:
         from lan_streamer.providers.tmdb import tmdb_client

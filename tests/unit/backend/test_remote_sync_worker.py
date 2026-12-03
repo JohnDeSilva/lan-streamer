@@ -990,3 +990,50 @@ def test_remote_sync_worker_deduplicates_series_by_normalized_title() -> None:
         assert "/agent2/tv/steins.gate/S01E01.720p.mkv" in episode_one_paths
 
     _run(run_test())
+
+
+def test_remote_sync_populates_desktop_cast_tables(tmp_path: Any) -> None:
+    """Remote cast entries returned by the agent populate desktop people/media_cast."""
+    from sqlalchemy import select
+    from sqlalchemy.orm import joinedload
+
+    from lan_streamer.backend.remote_sync_worker import _sync_remote_cast_to_desktop_db
+    from lan_streamer.db.connection import get_session
+    from lan_streamer.db.models_cast import MediaCast
+
+    items = {
+        "Arrival (2016)": {
+            "name": "Arrival",
+            "tmdb_identifier": "329865",
+            "poster_path": str(tmp_path / "arrival.jpg"),
+            "cast": [
+                {
+                    "tmdb_identifier": 9273,
+                    "name": "Amy Adams",
+                    "profile_path": str(tmp_path / "aa.jpg"),
+                    "role": "actor",
+                    "character": "Louise Banks",
+                    "sort_order": 0,
+                    "tmdb_credit_id": "c_aa",
+                }
+            ],
+        }
+    }
+
+    _sync_remote_cast_to_desktop_db(items, "Remote Movies", "movie")
+
+    with get_session() as session:
+        rows = list(
+            session.scalars(
+                select(MediaCast)
+                .where(
+                    MediaCast.library_name == "Remote Movies",
+                    MediaCast.media_title == "Arrival",
+                )
+                .options(joinedload(MediaCast.person))
+            ).all()
+        )
+        assert len(rows) == 1
+        assert rows[0].person is not None
+        assert rows[0].person.name == "Amy Adams"
+        assert rows[0].character == "Louise Banks"

@@ -72,6 +72,12 @@ def _download_posters_for_items(
                         season_metadata_dict.get("poster_path"),
                     )
 
+        for cast_entry in item_dictionary.get("cast") or []:
+            if isinstance(cast_entry, dict):
+                _register_target(
+                    cast_entry, "profile_path", cast_entry.get("profile_path")
+                )
+
     if not targets_by_remote_path:
         return
 
@@ -99,6 +105,105 @@ def _download_posters_for_items(
     for remote_path, local_path in resolved_paths.items():
         for target_dict, key in targets_by_remote_path[remote_path]:
             target_dict[key] = local_path
+
+
+def _sync_remote_cast_to_desktop_db(
+    items_dict: dict[str, Any],
+    library_name: str,
+    library_type: str,
+) -> None:
+    """Persist cast entries received from a remote scan agent into desktop ``people`` / ``media_cast``."""
+    from sqlalchemy import delete
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from lan_streamer.db.connection import get_session
+    from lan_streamer.db.models_cast import MediaCast
+    from lan_streamer.db.queries_cast import get_or_create_person
+
+    stored_media_type = "movie" if library_type == "movie" else "series"
+    items_with_cast: list[tuple[str, str, str, list[dict[str, Any]]]] = []
+    for folder_name, item_data in items_dict.items():
+        if not isinstance(item_data, dict):
+            continue
+        cast_entries = item_data.get("cast")
+        if not isinstance(cast_entries, list) or not cast_entries:
+            continue
+        metadata = (
+            item_data.get("metadata", {})
+            if isinstance(item_data.get("metadata"), dict)
+            else {}
+        )
+        media_title = str(item_data.get("name") or folder_name).strip()
+        if not media_title:
+            continue
+        tmdb_identifier = str(
+            metadata.get("tmdb_identifier") or item_data.get("tmdb_identifier") or ""
+        ).strip()
+        poster_path = str(
+            metadata.get("poster_path") or item_data.get("poster_path") or ""
+        ).strip()
+        items_with_cast.append(
+            (
+                media_title,
+                tmdb_identifier,
+                poster_path,
+                [
+                    entry
+                    for entry in cast_entries
+                    if isinstance(entry, dict) and entry.get("name")
+                ],
+            )
+        )
+
+    if not items_with_cast:
+        return
+
+    try:
+        for media_title, tmdb_identifier, poster_path, cast_entries in items_with_cast:
+            person_rows: list[tuple[str, dict[str, Any]]] = []
+            for entry in cast_entries:
+                raw_tmdb = entry.get("tmdb_identifier")
+                if not isinstance(raw_tmdb, int):
+                    continue
+                profile_path = str(entry.get("profile_path") or "").strip() or None
+                person = get_or_create_person(
+                    tmdb_identifier=raw_tmdb,
+                    name=str(entry["name"]),
+                    profile_path=profile_path,
+                )
+                person_rows.append((person.id, entry))
+
+            with get_session() as session:
+                session.execute(
+                    delete(MediaCast).where(
+                        MediaCast.library_name == library_name,
+                        MediaCast.media_type == stored_media_type,
+                        MediaCast.media_title == media_title,
+                    )
+                )
+                for index, (person_id, entry) in enumerate(person_rows):
+                    session.add(
+                        MediaCast(
+                            person_id=person_id,
+                            library_name=library_name,
+                            media_type=stored_media_type,
+                            media_title=media_title,
+                            media_tmdb_identifier=tmdb_identifier or None,
+                            poster_path=poster_path or None,
+                            role=str(entry.get("role") or "actor"),
+                            character=str(entry.get("character") or "") or None,
+                            job=str(entry.get("job") or "") or None,
+                            department=str(entry.get("department") or "") or None,
+                            sort_order=int(entry.get("sort_order") or index),
+                            tmdb_credit_id=str(entry.get("tmdb_credit_id") or "")
+                            or None,
+                        )
+                    )
+                session.commit()
+    except SQLAlchemyError as error:
+        logger.warning(
+            "Failed syncing remote cast for library '%s': %s", library_name, error
+        )
 
 
 def _collect_movie_deltas_for_agent(
@@ -926,6 +1031,7 @@ def sync_remote_library_from_agent(
             )
 
         _overlay_pending_outbox_watch_events(combined_items, library_type)
+        _sync_remote_cast_to_desktop_db(combined_items, library_name, library_type)
 
         if is_pure_remote:
             # Pure remote libraries display what the agent knows directly without
