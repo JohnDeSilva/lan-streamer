@@ -1408,6 +1408,14 @@ def test_subtitle_search_and_download(
     assert response.status_code == 200
     assert response.json() == []
 
+    missing_key_response = api_client.get(
+        "/api/v1/services/subtitles/search",
+        params={"query": "Example Show S01E01", "language": "en"},
+    )
+    assert missing_key_response.status_code == 503
+
+    api_app.state.agent_config.set("opensubtitles_api_key", "test-opensubtitles-key")
+
     search = api_client.get(
         "/api/v1/services/subtitles/search",
         params={"media_type": "episode", "media_id": episode_identifier},
@@ -1417,7 +1425,7 @@ def test_subtitle_search_and_download(
 
     query_search = api_client.get(
         "/api/v1/services/subtitles/search",
-        params={"query": "Example Show S01E01", "language": "en"},
+        params={"query": "Example Show S01E01", "language": "en,es,fr,de"},
     )
     assert query_search.status_code == 200
     assert query_search.json()[0]["file_id"] == 7
