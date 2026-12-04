@@ -533,6 +533,47 @@
         </div>
     </div>
 
+    <!-- Modal: OpenSubtitles Search & Download -->
+    <div id="subtitleSearchModal" class="modal-backdrop">
+        <div class="modal-dialog" style="max-width: 860px;">
+            <div class="modal-header">
+                <h3 id="subtitleSearchModalTitle">Search Subtitles</h3>
+                <button class="close-btn" data-close="subtitleSearchModal">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-row" style="margin-bottom: 1rem;">
+                    <div class="form-group" style="flex: 3;">
+                        <input type="text" id="subtitleSearchQuery" class="form-control" placeholder="Search subtitle query (leave unchanged to use TMDB ID)...">
+                    </div>
+                    <div class="form-group" style="max-width: 110px;">
+                        <input type="text" id="subtitleSearchLanguage" class="form-control" value="en" placeholder="en">
+                    </div>
+                    <div class="form-group">
+                        <button id="btnSubtitleSearch" class="btn btn-primary">Search</button>
+                    </div>
+                </div>
+                <div id="subtitleSearchStatus" style="display: none; margin-bottom: 0.75rem; font-size: 0.9rem;"></div>
+                <div class="table-container" style="max-height: 420px; overflow-y: auto;">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Lang</th>
+                                <th>Release</th>
+                                <th>Rating</th>
+                                <th>Downloads</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="subtitleSearchResultsBody"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" data-close="subtitleSearchModal">Close</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Modal: MyAnimeList Season / Episode Match -->
     <div id="malMatchModal" class="modal-backdrop">
         <div class="modal-dialog" style="max-width: 860px;">
