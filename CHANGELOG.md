@@ -1,3 +1,15 @@
+## v0.71.0 (2026-12-04)
+
+### Feat
+
+- **agent**: Add Direct Play and ffmpeg HLS video player to remote scan agent UI
+- **ui**: Add OpenSubtitles search and download modal to remote scan agent web UIA
+
+### Fix
+
+- **subtitles**: Route desktop subtitle search through remote scan agent with clear error reporting
+- **player**: Harden VLC playback initialization and vout loss recovery
+
 ## v0.71.0rc0 (2026-12-04)
 
 ### Feat
