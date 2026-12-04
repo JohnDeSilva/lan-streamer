@@ -269,7 +269,7 @@ def test_subtitle_search_dialog_download_edge_cases(
             mock_warning.assert_called_once_with(
                 dialog,
                 "Download",
-                "Could not get download link. Check your credentials in Settings.",
+                "Could not get download link from OpenSubtitles. Check your OpenSubtitles username, password, and API key in Settings (or configure them on a connected scan agent).",
             )
 
         # D. Select row 1 (has download link, but download_subtitle returns None)
@@ -418,3 +418,175 @@ def test_subtitle_search_and_download_uses_agent_when_configured(qtbot) -> None:
             language="en",
         )
         mock_info.assert_called_once()
+
+
+def test_subtitle_search_dialog_combined_view_uses_remote_agent(qtbot):
+    """Combined View resolves the owning remote library's agent URL instead of failing locally."""
+    from unittest.mock import MagicMock
+
+    controller = MagicMock()
+    controller.current_library_name = "Combined View"
+    controller.cached_library_data = {
+        "Interstellar": {
+            "library_name": "RemoteMovies",
+            "metadata": {"tmdb_identifier": "157336"},
+        }
+    }
+    controller._remote_library_memory_cache = {
+        "RemoteMovies": {
+            "Interstellar": {
+                "library_name": "RemoteMovies",
+                "metadata": {"tmdb_identifier": "157336"},
+            }
+        }
+    }
+    media_record = {
+        "id": 99,
+        "tmdb_name": "Interstellar",
+        "year": "2014",
+        "metadata": {"tmdb_identifier": "157336"},
+        "path": "/mnt/movies/Interstellar.mkv",
+    }
+
+    with patch(
+        "lan_streamer.system.config.config.libraries",
+        {
+            "RemoteMovies": {
+                "type": "movie",
+                "management_type": "remote",
+                "agent_url": "http://127.0.0.1:8800",
+            }
+        },
+    ):
+        dialog = SubtitleSearchDialog(
+            "Interstellar", media_record, controller, is_movie=True
+        )
+        qtbot.addWidget(dialog)
+
+        with (
+            patch(
+                "lan_streamer.services.scan_agent_client.scan_agent_client.search_subtitles",
+                return_value=[],
+            ) as mock_agent_search,
+            patch(
+                "lan_streamer.ui_views.dialogs.subtitle_search.QMessageBox.information"
+            ),
+        ):
+            dialog._on_search_clicked()
+
+        mock_agent_search.assert_called_once_with(
+            agent_url="http://127.0.0.1:8800",
+            media_type="movie",
+            media_id=99,
+            query=None,
+            tmdb_id=157336,
+            season_number=None,
+            episode_number=None,
+            language="en",
+        )
+
+
+def test_subtitle_search_dialog_uses_configured_scan_agent_for_local_library(qtbot):
+    """A configured enabled scan agent in scan_agents supplies credentials for local libraries."""
+    from unittest.mock import MagicMock
+
+    controller = MagicMock()
+    controller.current_library_name = "LocalMovies"
+    controller.cached_library_data = {}
+    controller._remote_library_memory_cache = {}
+    media_record = {
+        "tmdb_name": "Inception",
+        "year": "2010",
+        "tmdb_identifier": "27205",
+        "path": "/local/movies/Inception.mkv",
+    }
+
+    with (
+        patch(
+            "lan_streamer.system.config.config.libraries",
+            {"LocalMovies": {"type": "movie", "management_type": "local"}},
+        ),
+        patch(
+            "lan_streamer.system.config.config.scan_agents",
+            {"http://192.168.1.50:8765": {"enabled": True}},
+        ),
+    ):
+        dialog = SubtitleSearchDialog(
+            "Inception", media_record, controller, is_movie=True
+        )
+        qtbot.addWidget(dialog)
+        dialog.query_edit.setText("Inception 2010 BluRay")
+
+        with (
+            patch(
+                "lan_streamer.services.scan_agent_client.scan_agent_client.search_subtitles",
+                return_value=[],
+            ) as mock_agent_search,
+            patch(
+                "lan_streamer.ui_views.dialogs.subtitle_search.QMessageBox.information"
+            ),
+        ):
+            dialog._on_search_clicked()
+
+        mock_agent_search.assert_called_once_with(
+            agent_url="http://192.168.1.50:8765",
+            media_type="movie",
+            media_id=None,
+            query="Inception 2010 BluRay",
+            tmdb_id=None,
+            season_number=None,
+            episode_number=None,
+            language="en",
+        )
+
+
+def test_subtitle_search_dialog_shows_clear_error_when_agent_missing_api_key(qtbot):
+    """HTTP 503 from scan agent surfaces an actionable OpenSubtitles API key message."""
+    from unittest.mock import MagicMock
+
+    from lan_streamer.services.scan_agent_client import ScanAgentConnectionError
+
+    controller = MagicMock()
+    controller.current_library_name = "RemoteMovies"
+    controller.cached_library_data = {}
+    controller._remote_library_memory_cache = {}
+    media_record = {
+        "id": 99,
+        "tmdb_name": "Interstellar",
+        "year": "2014",
+        "tmdb_id": "157336",
+    }
+
+    with patch(
+        "lan_streamer.system.config.config.libraries",
+        {
+            "RemoteMovies": {
+                "type": "movie",
+                "management_type": "remote",
+                "agent_url": "http://127.0.0.1:8800",
+            }
+        },
+    ):
+        dialog = SubtitleSearchDialog(
+            "Interstellar", media_record, controller, is_movie=True
+        )
+        qtbot.addWidget(dialog)
+
+        with (
+            patch(
+                "lan_streamer.services.scan_agent_client.scan_agent_client.search_subtitles",
+                side_effect=ScanAgentConnectionError(
+                    "Scan agent at 'http://127.0.0.1:8800' returned HTTP 503: "
+                    '{"detail":"OpenSubtitles API key is not configured on this scan agent"}'
+                ),
+            ),
+            patch(
+                "lan_streamer.ui_views.dialogs.subtitle_search.QMessageBox.warning"
+            ) as mock_warning,
+        ):
+            dialog._on_search_clicked()
+
+        mock_warning.assert_called_once()
+        title, message = mock_warning.call_args[0][1], mock_warning.call_args[0][2]
+        assert title == "Subtitle Search Error"
+        assert "does not have an OpenSubtitles API key configured" in message
