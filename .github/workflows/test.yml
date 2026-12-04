@@ -291,7 +291,7 @@ jobs:
           merge-multiple: false
 
       - name: Restore metrics history cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: metrics-history
           key: ci-metrics-${{ github.ref_name }}-${{ github.run_id }}
