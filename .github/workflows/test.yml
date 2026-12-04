@@ -62,13 +62,13 @@ jobs:
 
       - name: Upload shard metrics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: metrics-desktop-${{ matrix.shard }}
           path: metrics/job-summary-desktop-${{ matrix.shard }}.json
 
       - name: Upload shard coverage
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: desktop-coverage-${{ matrix.shard }}
           path: coverage-results/ubuntu.coverage
@@ -133,7 +133,7 @@ jobs:
 
       - name: Upload job metrics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: metrics-validate-desktop
           path: metrics/job-summary-validate-desktop.json
@@ -173,7 +173,7 @@ jobs:
 
       - name: Upload job metrics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: metrics-agent-back
           path: metrics/job-summary-agent-back.json
@@ -212,7 +212,7 @@ jobs:
 
       - name: Upload job metrics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: metrics-agent-front
           path: metrics/job-summary-agent-front.json
@@ -262,7 +262,7 @@ jobs:
 
       - name: Upload job metrics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: metrics-e2e
           path: metrics/job-summary-e2e.json
@@ -307,7 +307,7 @@ jobs:
             --history metrics-history/history.jsonl
 
       - name: Upload metrics history artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ci-metrics-history
           path: metrics-history/history.jsonl
