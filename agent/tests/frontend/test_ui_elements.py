@@ -310,11 +310,13 @@ def test_html_all_modals_and_close_targets() -> None:
     expected_modals = [
         "libraryModal",
         "tmdbMatchModal",
+        "subtitleSearchModal",
         "malMatchModal",
         "renameModal",
         "folderBrowserModal",
         "manualMapperModal",
         "dbEditModal",
+        "videoPlayerModal",
     ]
     for modal_identifier in expected_modals:
         assert modal_identifier in collector.elements_by_identifier, (
@@ -459,6 +461,8 @@ def test_all_app_get_element_by_id_references_exist_in_html() -> None:
 
     dynamic_modal_elements = {
         "btnOpenTmdbMatch",
+        "btnOpenMovieSubtitles",
+        "btnPlayMovie",
         "btnOpenRename",
         "btnOpenManualMapper",
         "btnToggleSeriesWatched",
