@@ -1086,3 +1086,29 @@ def test_logic_filter_and_sort_mal_results(engine: MiniRacer) -> None:
     assert result["byStartDateDesc"] == [30, 20, 10]
     assert result["onlyOva"] == [20]
     assert result["onlyMovie"] == [30]
+
+
+def test_api_search_subtitles_builds_query_params(engine: MiniRacer) -> None:
+    result = _api_test(
+        engine,
+        """
+        __mockResponse = mockResponse(200, []);
+        await api.searchSubtitles("movie", 42);
+        await api.searchSubtitles("episode", 77, { query: "Show S01E02", language: "en,es" });
+        await api.downloadSubtitle(999, { media_type: "movie", media_id: 42, language: "en", forced: false });
+        """,
+    )
+    assert result["fetchLog"][0]["url"] == (
+        "/api/v1/services/subtitles/search?media_type=movie&media_id=42"
+    )
+    assert result["fetchLog"][1]["url"] == (
+        "/api/v1/services/subtitles/search?media_type=episode&media_id=77&query=Show%20S01E02&language=en%2Ces"
+    )
+    assert result["fetchLog"][2]["url"] == "/api/v1/services/subtitles/999/download"
+    assert result["fetchLog"][2]["config"]["method"] == "POST"
+    assert json.loads(result["fetchLog"][2]["config"]["body"]) == {
+        "media_type": "movie",
+        "media_id": 42,
+        "language": "en",
+        "forced": False,
+    }
