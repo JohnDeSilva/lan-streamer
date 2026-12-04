@@ -508,7 +508,7 @@ def test_subtitle_search_dialog_uses_configured_scan_agent_for_local_library(qtb
         ),
         patch(
             "lan_streamer.system.config.config.scan_agents",
-            {"http://192.168.1.50:8765": {"enabled": True}},
+            {"http://example.invalid:8765": {"enabled": True}},
         ),
     ):
         dialog = SubtitleSearchDialog(
@@ -529,7 +529,7 @@ def test_subtitle_search_dialog_uses_configured_scan_agent_for_local_library(qtb
             dialog._on_search_clicked()
 
         mock_agent_search.assert_called_once_with(
-            agent_url="http://192.168.1.50:8765",
+            agent_url="http://example.invalid:8765",
             media_type="movie",
             media_id=None,
             query="Inception 2010 BluRay",
