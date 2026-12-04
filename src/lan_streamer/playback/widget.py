@@ -182,6 +182,8 @@ class VideoPlayerWidget(QWidget):
     watched_marked = Signal(str)  # path
     playback_position_updated = Signal(str, int)  # (path, position_seconds)
     fullscreen_changed = Signal(bool)
+    _vlc_error_signal = Signal()
+    _vlc_video_output_changed_signal = Signal(int)
 
     ASPECT_MODES: ClassVar[list[tuple[str, str]]] = [
         ("fit", "Fit (Original / Letterbox)"),
@@ -214,6 +216,17 @@ class VideoPlayerWidget(QWidget):
         self.instance: Any = None
         self.mediaplayer: Any = None
         self._active_vlc_args: list[str] = []
+        self._is_stopping: bool = False
+        self._had_active_video_output: bool = False
+        self._current_video_output_count: int = 0
+        self._video_output_loss_timer = QTimer(self)
+        self._video_output_loss_timer.setInterval(1500)
+        self._video_output_loss_timer.setSingleShot(True)
+        self._video_output_loss_timer.timeout.connect(
+            self._on_video_output_loss_timeout
+        )
+        self._vlc_error_signal.connect(self._on_vlc_encountered_error)
+        self._vlc_video_output_changed_signal.connect(self._on_vlc_video_output_changed)
         self._initialize_vlc()
         self.async_task_manager = AsyncTaskManager(parent=self)
         self.current_media_path: str | None = None
@@ -345,9 +358,114 @@ class VideoPlayerWidget(QWidget):
 
         if self.instance is not None:
             self.mediaplayer = self.instance.media_player_new()
+            self._attach_vlc_events()
         else:
             self.mediaplayer = None
             logger.error("VLC Instance could not be initialized even after fallback.")
+
+    def _attach_vlc_events(self) -> None:
+        """Attach libvlc error and video-output callbacks to the active media player."""
+        if not self.mediaplayer or not vlc:
+            return
+        try:
+            event_manager = self.mediaplayer.event_manager()
+        except Exception:
+            logger.exception("Failed to acquire VLC event manager")
+            return
+
+        event_type = getattr(vlc, "EventType", None)
+        if not event_manager or event_type is None:
+            return
+
+        encountered_error_event = getattr(
+            event_type, "MediaPlayerEncounteredError", None
+        )
+        if encountered_error_event is not None:
+            event_manager.event_attach(
+                encountered_error_event, self._on_vlc_error_callback
+            )
+
+        video_output_event = getattr(event_type, "MediaPlayerVout", None)
+        if video_output_event is not None:
+            event_manager.event_attach(
+                video_output_event, self._on_vlc_video_output_callback
+            )
+
+    def _on_vlc_error_callback(self, _event: Any) -> None:
+        """libvlc thread callback for MediaPlayerEncounteredError."""
+        self._vlc_error_signal.emit()
+
+    def _on_vlc_video_output_callback(self, event: Any) -> None:
+        """libvlc thread callback for MediaPlayerVout."""
+        event_union = getattr(event, "u", None)
+        raw_count = getattr(event_union, "new_count", 0)
+        try:
+            video_output_count = int(raw_count)
+        except TypeError, ValueError:
+            video_output_count = 0
+        self._vlc_video_output_changed_signal.emit(video_output_count)
+
+    @Slot()
+    def _on_vlc_encountered_error(self) -> None:
+        """Handle libvlc playback errors on the Qt UI thread."""
+        if self._is_stopping or self._is_playback_finished:
+            return
+        logger.error(
+            "VLC reported playback error (MediaPlayerEncounteredError) for %s; stopping playback",
+            self.current_media_path,
+        )
+        self.stop()
+        self.back_requested.emit()
+
+    @Slot(int)
+    def _on_vlc_video_output_changed(self, video_output_count: int) -> None:
+        """Track active VLC video outputs and detect unexpected mid-playback loss."""
+        self._current_video_output_count = video_output_count
+        if video_output_count > 0:
+            self._had_active_video_output = True
+            self._video_output_loss_timer.stop()
+            logger.info("VLC video output active (count=%d)", video_output_count)
+            return
+
+        if (
+            self._had_active_video_output
+            and not self._is_stopping
+            and not self._is_playback_finished
+            and not self.is_transitioning_to_next
+            and self.current_media_path
+        ):
+            logger.warning(
+                "VLC video output dropped to 0 during playback of %s; scheduling check",
+                self.current_media_path,
+            )
+            self._video_output_loss_timer.start()
+
+    @Slot()
+    def _on_video_output_loss_timeout(self) -> None:
+        """Stop playback cleanly if the video output remains missing after a brief grace period."""
+        if (
+            self._is_stopping
+            or self._is_playback_finished
+            or self.is_transitioning_to_next
+            or not self.current_media_path
+            or not self.mediaplayer
+        ):
+            return
+        if self._current_video_output_count > 0:
+            return
+        has_vout = getattr(self.mediaplayer, "has_vout", None)
+        if callable(has_vout):
+            try:
+                if int(has_vout()) > 0:
+                    return
+            except RuntimeError, TypeError, ValueError:
+                logger.debug("Failed to query VLC video output count", exc_info=True)
+        logger.error(
+            "VLC video output remained lost for %s; stopping playback to prevent audio-only hang",
+            self.current_media_path,
+        )
+        self.stop()
+        self.back_requested.emit()
 
     def set_subtitle_position(self, position: str) -> None:
         """Change subtitle placement and apply it to the current playback.
@@ -901,9 +1019,6 @@ class VideoPlayerWidget(QWidget):
 
     def _setup_video_frame(self) -> None:
         self.video_frame = QFrame()
-        self.video_frame.setWindowFlags(
-            Qt.WindowType.Widget | Qt.WindowType.FramelessWindowHint
-        )
         self.video_frame.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors)
         self.video_frame.setAttribute(Qt.WidgetAttribute.WA_NativeWindow)
         self.video_frame.setFrameShape(QFrame.Shape.StyledPanel)
@@ -1698,6 +1813,9 @@ class VideoPlayerWidget(QWidget):
             return
 
         logger.info(f"Initializing VLC playback for: {file_path}")
+        self._had_active_video_output = False
+        self._current_video_output_count = 0
+        self._video_output_loss_timer.stop()
         # Ensure the widget is realized before getting winId
         self.video_frame.show()
 
@@ -1958,6 +2076,16 @@ class VideoPlayerWidget(QWidget):
 
     def stop(self) -> None:
         logger.info("Stopping playback")
+        self._is_stopping = True
+        self._video_output_loss_timer.stop()
+        self._had_active_video_output = False
+        self._current_video_output_count = 0
+        try:
+            self._stop_playback_impl()
+        finally:
+            self._is_stopping = False
+
+    def _stop_playback_impl(self) -> None:
         if self.window().isFullScreen() and not getattr(
             self, "is_transitioning_to_next", False
         ):
