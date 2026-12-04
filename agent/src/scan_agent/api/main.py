@@ -28,6 +28,7 @@ from scan_agent.api.routes_services import (
     rename_router,
     subtitles_router,
 )
+from scan_agent.api.routes_stream import stream_router
 from scan_agent.api.routes_watch import watch_router
 from scan_agent.config import AgentConfig, get_agent_config, install_into_lan_streamer
 from scan_agent.db.connection import create_engine_for_database, init_database
@@ -35,6 +36,7 @@ from scan_agent.scan.orchestrator import ScanOrchestrator
 from scan_agent.scan.progress import ProgressBroker
 from scan_agent.scan.scheduler import ScanScheduler
 from scan_agent.scan.watcher import FilesystemWatcher
+from scan_agent.stream import HlsSessionManager
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -135,12 +137,14 @@ def create_app(
     orchestrator = ScanOrchestrator(resolved_config, resolved_engine, progress_broker)
     scheduler = ScanScheduler(resolved_config, orchestrator)
     watcher = FilesystemWatcher(resolved_config, orchestrator)
+    hls_manager = HlsSessionManager()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         scheduler.start()
         watcher.start()
         yield
+        hls_manager.stop_all()
         scheduler.stop()
         watcher.stop()
 
@@ -158,6 +162,7 @@ def create_app(
     application.state.orchestrator = orchestrator
     application.state.scheduler = scheduler
     application.state.watcher = watcher
+    application.state.hls_manager = hls_manager
 
     application.include_router(health_router, prefix=_API_PREFIX)
     application.include_router(config_router, prefix=_API_PREFIX)
@@ -170,6 +175,7 @@ def create_app(
     application.include_router(metadata_router, prefix=_API_PREFIX)
     application.include_router(rename_router, prefix=_API_PREFIX)
     application.include_router(subtitles_router, prefix=_API_PREFIX)
+    application.include_router(stream_router, prefix=_API_PREFIX)
     application.include_router(mal_router, prefix=_API_PREFIX)
     application.include_router(watch_router, prefix=_API_PREFIX)
     application.include_router(filesystem_router, prefix=_API_PREFIX)
