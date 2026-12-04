@@ -166,6 +166,17 @@ export const api = {
             },
         }),
 
+    // Video Streaming
+    getStreamInfo: (mediaType, mediaIdentifier) =>
+        request(`/stream/${encodeURIComponent(mediaType)}/${encodeURIComponent(String(mediaIdentifier))}/info`),
+    startHlsStream: (mediaType, mediaIdentifier, startSeconds = 0) =>
+        request(
+            `/stream/${encodeURIComponent(mediaType)}/${encodeURIComponent(String(mediaIdentifier))}/hls?start_seconds=${encodeURIComponent(String(startSeconds))}`,
+            { method: "POST" }
+        ),
+    stopHlsStream: (sessionIdentifier) =>
+        request(`/stream/hls/${encodeURIComponent(sessionIdentifier)}`, { method: "DELETE" }),
+
     // MyAnimeList
     getMalStatus: () => request("/services/myanimelist/status"),
     generateMalAuthUrl: () =>

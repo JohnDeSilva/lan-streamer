@@ -42,6 +42,9 @@ function openModal(modalId) {
 }
 
 function closeModal(modalId) {
+    if (modalId === "videoPlayerModal") {
+        stopVideoPlayer();
+    }
     const modal = document.getElementById(modalId);
     if (modal) {
         modal.classList.remove("open");
@@ -661,6 +664,7 @@ async function showSeriesDetail(seriesId) {
                             <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
                                 <span>${episode.watched ? "✅ Watched" : "Unwatched"}</span>
                                 ${episode.myanimelist_anime_id ? `<span class="badge badge-info">MAL: ${episode.myanimelist_anime_id}${episode.myanimelist_episode_number ? ` #${episode.myanimelist_episode_number}` : ""}</span>` : ""}
+                                <button class="btn btn-primary btn-xs btn-play-episode" data-season-id="${season.id}" data-episode-id="${episode.id}">▶ Play</button>
                                 <button class="btn btn-secondary btn-xs btn-match-episode-mal" data-season-id="${season.id}" data-episode-id="${episode.id}">Match MAL</button>
                                 <button class="btn btn-secondary btn-xs btn-search-episode-subtitles" data-season-id="${season.id}" data-episode-id="${episode.id}">Subtitles</button>
                                 <button class="btn btn-secondary btn-xs btn-toggle-episode-watched" data-episode-id="${episode.id}" data-watched="${episode.watched ? 'true' : 'false'}">
@@ -775,6 +779,23 @@ async function showSeriesDetail(seriesId) {
             };
         });
 
+        document.querySelectorAll(".btn-play-episode").forEach((button) => {
+            button.onclick = () => {
+                const seasonId = parseInt(button.getAttribute("data-season-id"), 10);
+                const episodeId = parseInt(button.getAttribute("data-episode-id"), 10);
+                const season = (item.seasons || []).find((entry) => entry.id === seasonId);
+                const episode = season
+                    ? (season.episodes || []).find((entry) => entry.id === episodeId)
+                    : null;
+                if (season && episode) {
+                    const seasonPad = String(season.season_number ?? 1).padStart(2, "0");
+                    const episodePad = String(episode.episode_number ?? 1).padStart(2, "0");
+                    const title = `${item.name || item.folder_name || ""} - S${seasonPad}E${episodePad}${episode.name ? ` - ${episode.name}` : ""}`;
+                    openVideoPlayer("episode", episode.id, title);
+                }
+            };
+        });
+
         document.querySelectorAll(".btn-match-episode-mal").forEach((button) => {
             button.onclick = () => {
                 const seasonId = parseInt(button.getAttribute("data-season-id"), 10);
@@ -856,6 +877,7 @@ async function showMovieDetail(movieId) {
                     </div>
                     ${(tmdbCollectionBadge || customCollectionBadges) ? `<div style="margin-top: 0.65rem; display: flex; gap: 0.4rem; flex-wrap: wrap;">${tmdbCollectionBadge} ${customCollectionBadges}</div>` : ""}
                     <div style="margin-top: 1rem; display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                        <button id="btnPlayMovie" class="btn btn-primary btn-sm">▶ Play</button>
                         <button id="btnToggleMovieWatched" class="btn btn-secondary btn-sm">${item.watched ? "Mark as Unwatched" : "Mark as Watched"}</button>
                         <button id="btnOpenTmdbMatch" class="btn btn-secondary btn-sm">Match TMDB</button>
                         <button id="btnOpenMovieSubtitles" class="btn btn-secondary btn-sm">Subtitles</button>
@@ -882,6 +904,10 @@ async function showMovieDetail(movieId) {
             </div>
         `;
 
+        const btnPlayMovie = document.getElementById("btnPlayMovie");
+        if (btnPlayMovie) {
+            btnPlayMovie.onclick = () => openVideoPlayer("movie", item.id, item.name || item.folder_name || "Movie");
+        }
         document.getElementById("btnToggleMovieWatched").onclick = async () => {
             try {
                 await api.markWatched("movie", item.id, !item.watched);
@@ -1325,6 +1351,186 @@ async function downloadSubtitleFromModal(fileId, language, buttonEl) {
             buttonEl.disabled = false;
             buttonEl.textContent = originalText;
         }
+    }
+}
+
+// -------------------------------------------------------------
+// Web Video Player (Direct Play + HLS Remux)
+// -------------------------------------------------------------
+let activeVideoPlayerState = null;
+
+function stopVideoPlayer() {
+    const state = activeVideoPlayerState;
+    activeVideoPlayerState = null;
+    if (state) {
+        if (state.checkpointTimer) {
+            clearInterval(state.checkpointTimer);
+        }
+        if (state.hlsInstance) {
+            try {
+                state.hlsInstance.destroy();
+            } catch (_error) {
+                // Ignore teardown errors
+            }
+        }
+        const videoEl = document.getElementById("agentVideoPlayer");
+        if (videoEl) {
+            const positionSeconds = Math.floor((state.hlsOffsetSeconds || 0) + (videoEl.currentTime || 0));
+            const durationSeconds = state.durationSeconds || videoEl.duration || 0;
+            if (state.mediaPath && positionSeconds > 5) {
+                const isCompleted = durationSeconds > 0 && (positionSeconds / durationSeconds) >= 0.9;
+                api.recordWatchEvent({
+                    media_type: state.mediaType,
+                    media_id: state.mediaId,
+                    path: state.mediaPath,
+                    event: isCompleted ? "complete" : "pause",
+                    watched: isCompleted,
+                    position_seconds: isCompleted ? 0 : positionSeconds,
+                }).catch(() => {});
+            }
+            videoEl.pause();
+            videoEl.removeAttribute("src");
+            videoEl.innerHTML = "";
+            videoEl.load();
+        }
+        if (state.hlsSessionId) {
+            api.stopHlsStream(state.hlsSessionId).catch(() => {});
+        }
+    }
+}
+
+async function openVideoPlayer(mediaType, mediaId, title) {
+    stopVideoPlayer();
+    const titleEl = document.getElementById("videoPlayerModalTitle");
+    const badgeEl = document.getElementById("videoPlayerModeBadge");
+    const statusEl = document.getElementById("videoPlayerStatusText");
+    const videoEl = document.getElementById("agentVideoPlayer");
+    const forceHlsBtn = document.getElementById("btnVideoPlayerForceHls");
+
+    if (!videoEl) {
+        return;
+    }
+    if (titleEl) titleEl.textContent = title || "Video Player";
+    if (badgeEl) badgeEl.textContent = "Probing...";
+    if (statusEl) statusEl.textContent = "";
+    if (forceHlsBtn) forceHlsBtn.style.display = "none";
+
+    openModal("videoPlayerModal");
+
+    try {
+        const info = await api.getStreamInfo(mediaType, mediaId);
+        const state = {
+            mediaType,
+            mediaId,
+            mediaPath: info.path,
+            durationSeconds: info.duration_seconds || 0,
+            hlsSessionId: null,
+            hlsInstance: null,
+            hlsOffsetSeconds: 0,
+            checkpointTimer: null,
+        };
+        activeVideoPlayerState = state;
+
+        // Attach WebVTT subtitle tracks
+        videoEl.innerHTML = "";
+        (info.subtitles || []).forEach((sub, idx) => {
+            const track = document.createElement("track");
+            track.kind = "subtitles";
+            track.label = sub.label || sub.language || "Subtitles";
+            track.srclang = sub.language || "en";
+            track.src = sub.url;
+            if (idx === 0) track.default = true;
+            videoEl.appendChild(track);
+        });
+
+        const startPosition = info.last_played_position > 60 && !info.watched
+            ? Math.floor(info.last_played_position)
+            : 0;
+
+        async function startHlsPlayback(seekSeconds) {
+            if (state.hlsSessionId) {
+                api.stopHlsStream(state.hlsSessionId).catch(() => {});
+                state.hlsSessionId = null;
+            }
+            if (state.hlsInstance) {
+                state.hlsInstance.destroy();
+                state.hlsInstance = null;
+            }
+            if (badgeEl) badgeEl.textContent = "HLS Remux (ffmpeg)";
+            if (statusEl) statusEl.textContent = "Starting ffmpeg stream...";
+            if (forceHlsBtn) forceHlsBtn.style.display = "none";
+
+            const hlsInfo = await api.startHlsStream(mediaType, mediaId, seekSeconds);
+            if (activeVideoPlayerState !== state) {
+                api.stopHlsStream(hlsInfo.session_id).catch(() => {});
+                return;
+            }
+            state.hlsSessionId = hlsInfo.session_id;
+            state.hlsOffsetSeconds = seekSeconds;
+            if (statusEl) statusEl.textContent = info.codec ? `Source codec: ${info.codec}` : "";
+
+            if (typeof window !== "undefined" && window.Hls && window.Hls.isSupported()) {
+                const hls = new window.Hls();
+                state.hlsInstance = hls;
+                hls.loadSource(hlsInfo.playlist_url);
+                hls.attachMedia(videoEl);
+                hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+                    videoEl.play().catch(() => {});
+                });
+            } else if (videoEl.canPlayType("application/vnd.apple.mpegurl")) {
+                videoEl.src = hlsInfo.playlist_url;
+                videoEl.play().catch(() => {});
+            } else {
+                if (statusEl) statusEl.textContent = "HLS playback is not supported in this browser.";
+            }
+        }
+
+        if (info.mode === "direct") {
+            if (badgeEl) badgeEl.textContent = "Direct Play";
+            if (statusEl) {
+                statusEl.textContent = [info.container, info.codec, info.resolution].filter(Boolean).join(" • ");
+            }
+            if (forceHlsBtn) {
+                forceHlsBtn.style.display = "inline-block";
+                forceHlsBtn.onclick = () => startHlsPlayback(Math.floor(videoEl.currentTime || 0));
+            }
+            videoEl.src = info.direct_url;
+            videoEl.onloadedmetadata = () => {
+                if (startPosition > 0 && videoEl.duration > startPosition) {
+                    videoEl.currentTime = startPosition;
+                }
+                videoEl.play().catch(() => {});
+            };
+            videoEl.onerror = () => {
+                if (activeVideoPlayerState === state) {
+                    startHlsPlayback(startPosition).catch((err) => {
+                        if (statusEl) statusEl.textContent = `Playback failed: ${err.message}`;
+                    });
+                }
+            };
+        } else {
+            await startHlsPlayback(startPosition);
+        }
+
+        state.checkpointTimer = setInterval(() => {
+            if (activeVideoPlayerState !== state || videoEl.paused) {
+                return;
+            }
+            const pos = Math.floor((state.hlsOffsetSeconds || 0) + (videoEl.currentTime || 0));
+            if (pos > 60) {
+                api.recordWatchEvent({
+                    media_type: mediaType,
+                    media_id: mediaId,
+                    path: info.path,
+                    event: "progress",
+                    watched: false,
+                    position_seconds: pos,
+                }).catch(() => {});
+            }
+        }, 30000);
+    } catch (error) {
+        if (badgeEl) badgeEl.textContent = "Error";
+        if (statusEl) statusEl.textContent = error.message || "Failed to start playback.";
     }
 }
 
