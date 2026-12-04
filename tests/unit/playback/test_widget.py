@@ -1921,3 +1921,63 @@ def test_save_playback_position_async_executes_and_guards_empty_path(
 
         player_widget._save_playback_position_async("/media/video.mkv", 420)
         mock_update.assert_called_once_with("/media/video.mkv", 420)
+
+
+def test_video_frame_does_not_use_frameless_window_hint(player_widget) -> None:
+    """Child video_frame must not set top-level FramelessWindowHint."""
+    assert not bool(
+        player_widget.video_frame.windowFlags() & Qt.WindowType.FramelessWindowHint
+    )
+    assert player_widget.video_frame.testAttribute(Qt.WidgetAttribute.WA_NativeWindow)
+
+
+def test_vlc_encountered_error_stops_and_exits_player(player_widget, qtbot) -> None:
+    """MediaPlayerEncounteredError stops playback and emits back_requested."""
+    player_widget.current_media_path = "/media/movie.mkv"
+    with (
+        patch.object(player_widget, "stop") as mock_stop,
+        qtbot.waitSignal(player_widget.back_requested, timeout=1000),
+    ):
+        player_widget._on_vlc_error_callback(None)
+        qtbot.waitUntil(lambda: mock_stop.called, timeout=1000)
+
+    mock_stop.assert_called_once()
+
+
+def test_vlc_vout_loss_stops_playback_after_timeout(player_widget, qtbot) -> None:
+    """Dropping video output to 0 mid-playback stops playback after grace period."""
+    player_widget.current_media_path = "/media/movie.mkv"
+    player_widget.mediaplayer = MagicMock()
+    player_widget.mediaplayer.has_vout.return_value = 0
+
+    player_widget._on_vlc_video_output_changed(1)
+    assert player_widget._had_active_video_output is True
+
+    player_widget._on_vlc_video_output_changed(0)
+    assert player_widget._video_output_loss_timer.isActive()
+
+    with (
+        patch.object(player_widget, "stop") as mock_stop,
+        qtbot.waitSignal(player_widget.back_requested, timeout=1000),
+    ):
+        player_widget._on_video_output_loss_timeout()
+
+    mock_stop.assert_called_once()
+
+
+def test_vlc_vout_recovery_cancels_stop(player_widget) -> None:
+    """Recovering video output before timeout cancels the stop timer."""
+    player_widget.current_media_path = "/media/movie.mkv"
+    player_widget.mediaplayer = MagicMock()
+    player_widget.mediaplayer.has_vout.return_value = 1
+
+    player_widget._on_vlc_video_output_changed(1)
+    player_widget._on_vlc_video_output_changed(0)
+    assert player_widget._video_output_loss_timer.isActive()
+
+    player_widget._on_vlc_video_output_changed(1)
+    assert not player_widget._video_output_loss_timer.isActive()
+
+    with patch.object(player_widget, "stop") as mock_stop:
+        player_widget._on_video_output_loss_timeout()
+    mock_stop.assert_not_called()

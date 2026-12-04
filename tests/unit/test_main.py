@@ -288,7 +288,14 @@ def test_main_signal_routing() -> None:
         movie_back_slot()
         mock_layout_instance.setCurrentIndex.assert_called_with(0)
 
-        # Test playback requested callback triggers player embedded and switches to index 3
+        # Test playback requested callback triggers player embedded and switches to index 5 first
+        call_order: list[str] = []
+        mock_layout_instance.setCurrentIndex.side_effect = lambda index: (
+            call_order.append(f"setCurrentIndex:{index}")
+        )
+        mock_player_instance.play_video.side_effect = lambda *args, **kwargs: (
+            call_order.append("play_video")
+        )
         playback_slot: Callable[[str], None] = (
             mock_controller_instance.playback_requested.connect.call_args[0][0]
         )
@@ -298,6 +305,9 @@ def test_main_signal_routing() -> None:
             "/path/to/vid.mkv", canonical_media_path="/path/to/vid.mkv"
         )
         mock_layout_instance.setCurrentIndex.assert_called_with(5)
+        assert call_order == ["setCurrentIndex:5", "play_video"]
+        mock_layout_instance.setCurrentIndex.side_effect = None
+        mock_player_instance.play_video.side_effect = None
 
         # Test player back button routes to detail view (index 1)
         player_back_slot: Callable[[], None] = (
