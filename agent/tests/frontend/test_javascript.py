@@ -1112,3 +1112,22 @@ def test_api_search_subtitles_builds_query_params(engine: MiniRacer) -> None:
         "language": "en",
         "forced": False,
     }
+
+
+def test_api_stream_endpoints(engine: MiniRacer) -> None:
+    result = _api_test(
+        engine,
+        """
+        __mockResponse = mockResponse(200, {});
+        await api.getStreamInfo("movie", 12);
+        await api.startHlsStream("episode", 34, 95);
+        await api.stopHlsStream("abc123");
+        """,
+    )
+    assert result["fetchLog"][0]["url"] == "/api/v1/stream/movie/12/info"
+    assert (
+        result["fetchLog"][1]["url"] == "/api/v1/stream/episode/34/hls?start_seconds=95"
+    )
+    assert result["fetchLog"][1]["config"]["method"] == "POST"
+    assert result["fetchLog"][2]["url"] == "/api/v1/stream/hls/abc123"
+    assert result["fetchLog"][2]["config"]["method"] == "DELETE"
