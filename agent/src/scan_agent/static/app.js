@@ -662,6 +662,7 @@ async function showSeriesDetail(seriesId) {
                                 <span>${episode.watched ? "✅ Watched" : "Unwatched"}</span>
                                 ${episode.myanimelist_anime_id ? `<span class="badge badge-info">MAL: ${episode.myanimelist_anime_id}${episode.myanimelist_episode_number ? ` #${episode.myanimelist_episode_number}` : ""}</span>` : ""}
                                 <button class="btn btn-secondary btn-xs btn-match-episode-mal" data-season-id="${season.id}" data-episode-id="${episode.id}">Match MAL</button>
+                                <button class="btn btn-secondary btn-xs btn-search-episode-subtitles" data-season-id="${season.id}" data-episode-id="${episode.id}">Subtitles</button>
                                 <button class="btn btn-secondary btn-xs btn-toggle-episode-watched" data-episode-id="${episode.id}" data-watched="${episode.watched ? 'true' : 'false'}">
                                     ${episode.watched ? "Mark Unwatched" : "Mark Watched"}
                                 </button>
@@ -788,6 +789,23 @@ async function showSeriesDetail(seriesId) {
             };
         });
 
+        document.querySelectorAll(".btn-search-episode-subtitles").forEach((button) => {
+            button.onclick = () => {
+                const seasonId = parseInt(button.getAttribute("data-season-id"), 10);
+                const episodeId = parseInt(button.getAttribute("data-episode-id"), 10);
+                const season = (item.seasons || []).find((entry) => entry.id === seasonId);
+                const episode = season
+                    ? (season.episodes || []).find((entry) => entry.id === episodeId)
+                    : null;
+                if (season && episode) {
+                    const seasonPad = String(season.season_number ?? 1).padStart(2, "0");
+                    const episodePad = String(episode.episode_number ?? 1).padStart(2, "0");
+                    const defaultQuery = `${item.name || item.folder_name || ""} S${seasonPad}E${episodePad}`.trim();
+                    openSubtitleSearchModal("episode", episode.id, defaultQuery);
+                }
+            };
+        });
+
         document.getElementById("btnOpenTmdbMatch").onclick = () => openTmdbMatchModal("series", item.id, item.name || item.folder_name);
         document.getElementById("btnOpenRename").onclick = () => openRenameModal("series", item.id);
         document.getElementById("btnOpenManualMapper").onclick = () => openManualMapperModal(item);
@@ -840,6 +858,7 @@ async function showMovieDetail(movieId) {
                     <div style="margin-top: 1rem; display: flex; gap: 0.75rem; flex-wrap: wrap;">
                         <button id="btnToggleMovieWatched" class="btn btn-secondary btn-sm">${item.watched ? "Mark as Unwatched" : "Mark as Watched"}</button>
                         <button id="btnOpenTmdbMatch" class="btn btn-secondary btn-sm">Match TMDB</button>
+                        <button id="btnOpenMovieSubtitles" class="btn btn-secondary btn-sm">Subtitles</button>
                     </div>
                     <div style="margin-top: 0.85rem; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
                         <input type="text" id="movieCustomCollectionsInput" class="form-control" style="max-width: 320px;" placeholder="Custom collections (comma-separated)..." value="${escapeHtml(customCollectionNames.join(", "))}">
@@ -874,6 +893,13 @@ async function showMovieDetail(movieId) {
         };
 
         document.getElementById("btnOpenTmdbMatch").onclick = () => openTmdbMatchModal("movie", item.id, item.name || item.folder_name);
+        const btnOpenMovieSubtitles = document.getElementById("btnOpenMovieSubtitles");
+        if (btnOpenMovieSubtitles) {
+            btnOpenMovieSubtitles.onclick = () => {
+                const defaultQuery = item.name || item.folder_name || "";
+                openSubtitleSearchModal("movie", item.id, defaultQuery);
+            };
+        }
         const btnSaveMovieCollections = document.getElementById("btnSaveMovieCollections");
         if (btnSaveMovieCollections) {
             btnSaveMovieCollections.onclick = async () => {
@@ -1165,6 +1191,140 @@ async function applyTmdbMatch(tmdbId) {
         }
     } catch (error) {
         showAlert(`Failed matching metadata: ${error.message}`, "error");
+    }
+}
+
+// -------------------------------------------------------------
+// OpenSubtitles Search & Download Modal
+// -------------------------------------------------------------
+let subtitleTargetItem = null;
+
+function openSubtitleSearchModal(mediaType, mediaId, defaultQuery) {
+    subtitleTargetItem = {
+        mediaType,
+        mediaId,
+        defaultQuery: (defaultQuery || "").trim(),
+    };
+    const titleEl = document.getElementById("subtitleSearchModalTitle");
+    if (titleEl) {
+        titleEl.textContent = defaultQuery ? `Search Subtitles: ${defaultQuery}` : "Search Subtitles";
+    }
+    const queryInput = document.getElementById("subtitleSearchQuery");
+    if (queryInput) {
+        queryInput.value = subtitleTargetItem.defaultQuery;
+    }
+    const langInput = document.getElementById("subtitleSearchLanguage");
+    if (langInput && !langInput.value.trim()) {
+        langInput.value = "en";
+    }
+    const statusEl = document.getElementById("subtitleSearchStatus");
+    if (statusEl) {
+        statusEl.style.display = "none";
+        statusEl.textContent = "";
+    }
+    const tbody = document.getElementById("subtitleSearchResultsBody");
+    if (tbody) {
+        tbody.innerHTML = "";
+    }
+    openModal("subtitleSearchModal");
+}
+
+async function searchSubtitlesInModal() {
+    if (!subtitleTargetItem) {
+        return;
+    }
+    const queryInput = document.getElementById("subtitleSearchQuery");
+    const langInput = document.getElementById("subtitleSearchLanguage");
+    const statusEl = document.getElementById("subtitleSearchStatus");
+    const tbody = document.getElementById("subtitleSearchResultsBody");
+    if (!tbody) {
+        return;
+    }
+
+    const query = queryInput ? queryInput.value.trim() : "";
+    const language = (langInput ? langInput.value.trim() : "") || "en";
+    const useManualQuery = Boolean(query && query !== subtitleTargetItem.defaultQuery);
+
+    if (statusEl) {
+        statusEl.style.display = "none";
+        statusEl.textContent = "";
+    }
+    tbody.innerHTML = '<tr><td colspan="5">Searching OpenSubtitles...</td></tr>';
+
+    try {
+        const options = { language };
+        if (useManualQuery) {
+            options.query = query;
+        }
+        const results = await api.searchSubtitles(
+            subtitleTargetItem.mediaType,
+            subtitleTargetItem.mediaId,
+            options
+        );
+        tbody.innerHTML = "";
+        if (!Array.isArray(results) || results.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="5">No subtitles found.</td></tr>';
+            return;
+        }
+        results.forEach((result) => {
+            const attributes = result.attributes || {};
+            const files = Array.isArray(attributes.files) ? attributes.files : [];
+            const fileId = files.length > 0 ? files[0].file_id : null;
+            const resultLang = attributes.language || language;
+            const releaseName = attributes.release || "-";
+            const ratings = attributes.ratings !== undefined ? attributes.ratings : 0;
+            const downloadCount = attributes.download_count !== undefined ? attributes.download_count : 0;
+
+            const row = document.createElement("tr");
+            row.innerHTML = `
+                <td>${escapeHtml(resultLang)}</td>
+                <td>${escapeHtml(releaseName)}</td>
+                <td>${escapeHtml(String(ratings))}</td>
+                <td>${escapeHtml(String(downloadCount))}</td>
+                <td>${fileId ? '<button class="btn btn-primary btn-xs btn-download-subtitle">Download</button>' : '<span style="color: var(--text-muted);">No file</span>'}</td>
+            `;
+            const downloadBtn = row.querySelector(".btn-download-subtitle");
+            if (downloadBtn && fileId) {
+                downloadBtn.onclick = () => downloadSubtitleFromModal(fileId, resultLang, downloadBtn);
+            }
+            tbody.appendChild(row);
+        });
+    } catch (error) {
+        tbody.innerHTML = "";
+        if (statusEl) {
+            statusEl.style.display = "block";
+            statusEl.style.color = "var(--accent-red)";
+            statusEl.textContent = error.message || "Failed searching subtitles.";
+        } else {
+            tbody.innerHTML = `<tr><td colspan="5" style="color: var(--accent-red);">${escapeHtml(error.message)}</td></tr>`;
+        }
+    }
+}
+
+async function downloadSubtitleFromModal(fileId, language, buttonEl) {
+    if (!subtitleTargetItem) {
+        return;
+    }
+    const originalText = buttonEl ? buttonEl.textContent : "Download";
+    if (buttonEl) {
+        buttonEl.disabled = true;
+        buttonEl.textContent = "Downloading...";
+    }
+    try {
+        const saved = await api.downloadSubtitle(fileId, {
+            media_type: subtitleTargetItem.mediaType,
+            media_id: subtitleTargetItem.mediaId,
+            language: language || "en",
+            forced: false,
+        });
+        showAlert(`Subtitle saved to: ${saved.path || "media folder"}`, "success");
+        closeModal("subtitleSearchModal");
+    } catch (error) {
+        showAlert(`Failed downloading subtitle: ${error.message}`, "error");
+        if (buttonEl) {
+            buttonEl.disabled = false;
+            buttonEl.textContent = originalText;
+        }
     }
 }
 
@@ -2196,6 +2356,24 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("tmdbSearchQuery").onkeydown = (e) => {
         if (e.key === "Enter") searchTmdb();
     };
+
+    // OpenSubtitles Search modal
+    const btnSubtitleSearch = document.getElementById("btnSubtitleSearch");
+    if (btnSubtitleSearch) {
+        btnSubtitleSearch.onclick = searchSubtitlesInModal;
+    }
+    const subtitleSearchQuery = document.getElementById("subtitleSearchQuery");
+    if (subtitleSearchQuery) {
+        subtitleSearchQuery.onkeydown = (e) => {
+            if (e.key === "Enter") searchSubtitlesInModal();
+        };
+    }
+    const subtitleSearchLanguage = document.getElementById("subtitleSearchLanguage");
+    if (subtitleSearchLanguage) {
+        subtitleSearchLanguage.onkeydown = (e) => {
+            if (e.key === "Enter") searchSubtitlesInModal();
+        };
+    }
 
     // MAL Season / Episode Match modal
     const btnMalMatchSearch = document.getElementById("btnMalMatchSearch");

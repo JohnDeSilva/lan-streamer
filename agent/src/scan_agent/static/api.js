@@ -119,8 +119,23 @@ export const api = {
     // Subtitles
     listSubtitles: (mediaType, mediaId) =>
         request(`/services/subtitles?media_type=${mediaType}&media_id=${mediaId}`),
-    searchSubtitles: (mediaType, mediaId) =>
-        request(`/services/subtitles/search?media_type=${mediaType}&media_id=${mediaId}`),
+    searchSubtitles: (mediaType, mediaId, options = {}) => {
+        const pairs = [];
+        if (mediaType) pairs.push(`media_type=${encodeURIComponent(mediaType)}`);
+        if (mediaId !== undefined && mediaId !== null) {
+            pairs.push(`media_id=${encodeURIComponent(String(mediaId))}`);
+        }
+        if (options.query) pairs.push(`query=${encodeURIComponent(options.query)}`);
+        if (options.language) pairs.push(`language=${encodeURIComponent(options.language)}`);
+        if (options.tmdbId) pairs.push(`tmdb_id=${encodeURIComponent(String(options.tmdbId))}`);
+        if (options.seasonNumber !== undefined && options.seasonNumber !== null) {
+            pairs.push(`season_number=${encodeURIComponent(String(options.seasonNumber))}`);
+        }
+        if (options.episodeNumber !== undefined && options.episodeNumber !== null) {
+            pairs.push(`episode_number=${encodeURIComponent(String(options.episodeNumber))}`);
+        }
+        return request(`/services/subtitles/search?${pairs.join("&")}`);
+    },
     downloadSubtitle: (fileId, payload) =>
         request(`/services/subtitles/${fileId}/download`, { method: "POST", body: payload }),
 
