@@ -84,7 +84,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Download shard coverage artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: desktop-coverage-*
           path: coverage-results
@@ -284,7 +284,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Download job metrics artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: metrics-*
           path: collected-metrics
