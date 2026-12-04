@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 
 from scan_agent.api.deps import get_database_session, get_progress_broker
 from scan_agent.api.schemas import (
@@ -425,6 +425,7 @@ def get_subtitles(
 
 @subtitles_router.get("/services/subtitles/search")
 def search_subtitles(
+    request: Request,
     session: Session = Depends(get_database_session),
     media_type: str | None = Query(default=None, pattern="^(episode|movie)$"),
     media_id: int | None = Query(default=None),
@@ -432,9 +433,18 @@ def search_subtitles(
     tmdb_id: int | None = Query(default=None, ge=1),
     season_number: int | None = Query(default=None, ge=0),
     episode_number: int | None = Query(default=None, ge=0),
-    language: str = Query(default="en", max_length=10),
+    language: str = Query(default="en", max_length=64),
 ) -> list[dict[str, Any]]:
     """Search OpenSubtitles for an episode/movie via TMDB context or explicit query."""
+    agent_configuration = getattr(request.app.state, "agent_config", None)
+    if not getattr(agent_configuration, "opensubtitles_api_key", ""):
+        logger.warning(
+            "Subtitle search rejected: OpenSubtitles API key is not configured on this scan agent"
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="OpenSubtitles API key is not configured on this scan agent",
+        )
     resolved_tmdb_id: int | None = tmdb_id
     resolved_season = season_number
     resolved_episode = episode_number
@@ -466,6 +476,16 @@ def search_subtitles(
         OpenSubtitlesClient,
     )
 
+    logger.info(
+        "Agent subtitle search: media_type=%s media_id=%s tmdb_id=%s query=%r season=%s episode=%s language=%r",
+        media_type,
+        media_id,
+        resolved_tmdb_id,
+        resolved_query if resolved_tmdb_id is None else None,
+        resolved_season,
+        resolved_episode,
+        language,
+    )
     client = OpenSubtitlesClient()
     results = client.search_subtitles(
         tmdb_id=resolved_tmdb_id,
@@ -474,6 +494,7 @@ def search_subtitles(
         episode_number=resolved_episode,
         languages=language,
     )
+    logger.info("Agent subtitle search returned %d results", len(results))
     if media_type is not None and media_id is not None:
         for result in results:
             result["media_type"] = media_type
