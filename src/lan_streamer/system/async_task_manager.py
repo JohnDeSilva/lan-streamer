@@ -191,6 +191,15 @@ class AsyncTaskManager(QObject):
         for name in names:
             self.cancel_task(name)
 
+    async def cancel_and_await_all(self) -> None:
+        """Cancel all tracked tasks and await their completion."""
+        pending = [task for task in self._tasks.values() if not task.done()]
+        if not pending:
+            return
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+
     def is_task_running(self, name: str) -> bool:
         """
         Return ``True`` if a task with *name* exists and has not completed.

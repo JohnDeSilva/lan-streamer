@@ -1,6 +1,7 @@
 import logging
 from collections import deque
 
+import shiboken6
 from PySide6.QtCore import QObject, Signal
 
 
@@ -26,8 +27,12 @@ class QtLogHandler(logging.Handler):
             formatted_message: str = self.format(record)
             level_name: str = record.levelname
             self.buffer.append((formatted_message, level_name))
-            self.emitter.log_emitted.emit(formatted_message, level_name)
-        except ValueError, TypeError, RuntimeError:
+            if shiboken6.isValid(self.emitter):
+                self.emitter.log_emitted.emit(formatted_message, level_name)
+        except RuntimeError:
+            # Qt emitter was destroyed during shutdown/test teardown; keep buffer only.
+            pass
+        except ValueError, TypeError:
             self.handleError(record)
 
 

@@ -316,3 +316,28 @@ def mock_session() -> MagicMock:
     session = MagicMock(spec=requests.Session)
     session.headers = {}
     return session
+
+
+@pytest.fixture(autouse=True)
+def drain_pending_asyncio_tasks():
+    """Cancel and drain any lingering asyncio tasks on the test's event loop on teardown."""
+    yield
+    import asyncio
+    import contextlib
+    import warnings
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            loop = asyncio.get_event_loop_policy().get_event_loop()
+    except RuntimeError:
+        return
+    if loop.is_closed() or loop.is_running():
+        return
+    pending = [task for task in asyncio.all_tasks(loop) if not task.done()]
+    if not pending:
+        return
+    for task in pending:
+        task.cancel()
+    with contextlib.suppress(RuntimeError):
+        loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
