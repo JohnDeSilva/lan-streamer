@@ -1,3 +1,10 @@
+## v0.71.2 (2026-12-05)
+
+### Fix
+
+- **scanner**: preserve live multi-root episode files over placeholders
+- guard QtLogHandler on teardown and drain pending asyncio tasks
+
 ## v0.71.2rc0 (2026-12-05)
 
 ### Fix
