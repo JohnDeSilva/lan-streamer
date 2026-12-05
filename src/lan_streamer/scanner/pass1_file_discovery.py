@@ -271,7 +271,11 @@ def scan_series_pass1(
         A series_data dict with ``seasons``, ``_pass1_season_mtimes``,
         and minimal metadata keys.
     """
-    logger.info("Pass 1 file discovery for series '%s'", series_directory.name)
+    logger.info(
+        "Pass 1 file discovery for series '%s' at '%s'",
+        series_directory.name,
+        series_directory,
+    )
     from lan_streamer import db
 
     try:
@@ -329,8 +333,9 @@ def scan_series_pass1(
 
     total_episodes = sum(len(s["episodes"]) for s in series_data["seasons"].values())
     logger.info(
-        "Pass 1 complete for series '%s': %d seasons, %d episodes.",
+        "Pass 1 complete for series '%s' at '%s': %d seasons, %d episodes.",
         series_directory.name,
+        series_directory,
         len(series_data["seasons"]),
         total_episodes,
     )
@@ -568,7 +573,11 @@ def scan_movie_pass1(
     """
     from lan_streamer import db
 
-    logger.info("Pass 1 file discovery for movie '%s'", movie_directory.name)
+    logger.info(
+        "Pass 1 file discovery for movie '%s' at '%s'",
+        movie_directory.name,
+        movie_directory,
+    )
 
     # Fast path: unchanged directory.
     if not force_refresh and existing_movie_data is not None:
@@ -661,8 +670,9 @@ def scan_movie_pass1(
         )
 
     logger.info(
-        "Pass 1 complete for movie '%s': %d video file(s).",
+        "Pass 1 complete for movie '%s' at '%s': %d video file(s).",
         movie_directory.name,
+        movie_directory,
         len(video_files),
     )
     return movie_data

@@ -3816,3 +3816,147 @@ def test_merge_episodes_reconciles_watch_status_and_metadata_maps() -> None:
     assert episode_entry["myanimelist_episode_number"] == 1
     # Both file versions preserved
     assert len(episode_entry["versions"]) == 2
+
+
+def test_scan_directories_consolidates_split_seasons_across_two_roots(tmp_path) -> None:
+    """Seasons 1-6 in root_a and Season 7 in root_b consolidate into one series."""
+    root_a = tmp_path / "root_a"
+    root_b = tmp_path / "root_b"
+    for season_number in range(1, 7):
+        season_dir = root_a / "Split Show" / f"Season {season_number}"
+        season_dir.mkdir(parents=True)
+        (season_dir / f"Split Show - S0{season_number}E01.mkv").touch()
+
+    season7_dir = root_b / "Split Show" / "Season 7"
+    season7_dir.mkdir(parents=True)
+    (season7_dir / "Split Show - S07E01.mkv").touch()
+
+    mock_tmdb = MagicMock()
+    mock_tmdb.is_configured.return_value = True
+    mock_tmdb.search_series.return_value = {
+        "id": 99901,
+        "name": "Split Show",
+        "overview": "Split seasons test",
+    }
+    mock_tmdb.get_series_by_id.return_value = {
+        "id": 99901,
+        "name": "Split Show",
+        "overview": "Split seasons test",
+    }
+    mock_tmdb.get_seasons.return_value = [
+        {"season_number": season_number, "id": f"s{season_number}", "poster_path": ""}
+        for season_number in range(1, 8)
+    ]
+    mock_tmdb.get_episodes.side_effect = lambda _tid, season_number: [
+        {
+            "episode_number": 1,
+            "name": f"Episode {season_number}.1",
+            "id": f"ep_{season_number}_1",
+        }
+    ]
+    mock_tmdb.download_image.return_value = ""
+
+    with (
+        patch("lan_streamer.services.metadata_series.tmdb_client", mock_tmdb),
+        patch("lan_streamer.services.metadata_episode.tmdb_client", mock_tmdb),
+        patch("lan_streamer.scanner.pass2_metadata.tmdb_client", mock_tmdb),
+    ):
+        library = scan_directories(
+            [str(root_a), str(root_b)],
+            library_type="tv",
+            existing_library=None,
+            force_refresh=True,
+        )
+
+    assert list(library.keys()) == ["Split Show"]
+    assert sorted(library["Split Show"]["seasons"].keys()) == [
+        "Season 1",
+        "Season 2",
+        "Season 3",
+        "Season 4",
+        "Season 5",
+        "Season 6",
+        "Season 7",
+    ]
+
+
+def test_scan_directories_merges_same_season_episodes_across_two_roots(
+    tmp_path,
+) -> None:
+    """When Season 7 exists in both root_a (2 eps) and root_b (3 eps), episodes and versions merge."""
+    root_a = tmp_path / "root_a"
+    root_b = tmp_path / "root_b"
+
+    season7_a = root_a / "Overlap Show" / "Season 7"
+    season7_a.mkdir(parents=True)
+    (season7_a / "Overlap Show - S07E01.mkv").touch()
+    (season7_a / "Overlap Show - S07E02.mkv").touch()
+
+    for season_number in range(1, 7):
+        season_dir = root_b / "Overlap Show" / f"Season {season_number}"
+        season_dir.mkdir(parents=True)
+        (season_dir / f"Overlap Show - S0{season_number}E01.mkv").touch()
+    season7_b = root_b / "Overlap Show" / "Season 7"
+    season7_b.mkdir(parents=True)
+    (season7_b / "Overlap Show - S07E01.mp4").touch()
+    (season7_b / "Overlap Show - S07E03.mkv").touch()
+    (season7_b / "Overlap Show - S07E04.mkv").touch()
+
+    mock_tmdb = MagicMock()
+    mock_tmdb.is_configured.return_value = True
+    mock_tmdb.search_series.return_value = {
+        "id": 99902,
+        "name": "Overlap Show",
+        "overview": "Overlap season test",
+    }
+    mock_tmdb.get_series_by_id.return_value = {
+        "id": 99902,
+        "name": "Overlap Show",
+        "overview": "Overlap season test",
+    }
+    mock_tmdb.get_seasons.return_value = [
+        {"season_number": season_number, "id": f"s{season_number}", "poster_path": ""}
+        for season_number in range(1, 8)
+    ]
+    mock_tmdb.get_episodes.side_effect = lambda _tid, season_number: [
+        {
+            "episode_number": ep_number,
+            "name": f"Episode {season_number}.{ep_number}",
+            "id": f"ep_{season_number}_{ep_number}",
+        }
+        for ep_number in range(1, 5)
+    ]
+    mock_tmdb.download_image.return_value = ""
+
+    with (
+        patch("lan_streamer.services.metadata_series.tmdb_client", mock_tmdb),
+        patch("lan_streamer.services.metadata_episode.tmdb_client", mock_tmdb),
+        patch("lan_streamer.scanner.pass2_metadata.tmdb_client", mock_tmdb),
+    ):
+        library = scan_directories(
+            [str(root_a), str(root_b)],
+            library_type="tv",
+            existing_library=None,
+            force_refresh=True,
+        )
+
+    assert list(library.keys()) == ["Overlap Show"]
+    assert sorted(library["Overlap Show"]["seasons"].keys()) == [
+        "Season 1",
+        "Season 2",
+        "Season 3",
+        "Season 4",
+        "Season 5",
+        "Season 6",
+        "Season 7",
+    ]
+    season7_episodes = {
+        ep.get("episode_number"): ep
+        for ep in library["Overlap Show"]["seasons"]["Season 7"]["episodes"]
+    }
+    assert sorted(season7_episodes.keys()) == [1, 2, 3, 4]
+    ep1_versions = {v.get("path") for v in season7_episodes[1].get("versions", [])}
+    assert ep1_versions == {
+        str(season7_a / "Overlap Show - S07E01.mkv"),
+        str(season7_b / "Overlap Show - S07E01.mp4"),
+    }
