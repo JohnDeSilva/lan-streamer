@@ -386,3 +386,66 @@ def test_get_rename_preview_with_none_path() -> None:
     previews = get_rename_preview(series_data, template)
     assert len(previews) == 1
     assert previews[0]["old_name"] == "ep1.mkv"
+
+
+def test_get_rename_preview_multi_version_and_unsafe_rename(tmp_path) -> None:
+    """Cover multi-version distinct/duplicate suffixes and unsafe destination guard."""
+    series_data = {
+        "metadata": {"tmdb_name": "Multi"},
+        "seasons": {
+            "Season 1": {
+                "episodes": [
+                    {
+                        "name": "Ep 1",
+                        "tmdb_number": 1,
+                        "versions": [
+                            {
+                                "path": "/data/ep1_1080.mkv",
+                                "resolution": "1080p",
+                                "video_codec": "h264",
+                            },
+                            {
+                                "path": "/data/ep1_4k.mkv",
+                                "resolution": "4K",
+                                "video_codec": "hevc",
+                            },
+                            {"path": None},
+                        ],
+                    },
+                    {
+                        "name": "Ep 2",
+                        "tmdb_number": 2,
+                        "versions": [
+                            {
+                                "path": "/data/ep2_a.mkv",
+                                "resolution": "1080p",
+                                "video_codec": "h264",
+                            },
+                            {
+                                "path": "/data/ep2_b.mkv",
+                                "resolution": "1080p",
+                                "video_codec": "h264",
+                            },
+                        ],
+                    },
+                ]
+            }
+        },
+    }
+    previews = get_rename_preview(
+        series_data, "{SeriesTitle} - S{SeasonNumber:02}E{EpisodeNumber:02}"
+    )
+    new_names = [p["new_name"] for p in previews]
+    assert "Multi - S01E01 - 1080p h264.mkv" in new_names
+    assert "Multi - S01E01 - 4K hevc.mkv" in new_names
+    assert "Multi - S01E02 - 1.mkv" in new_names
+    assert "Multi - S01E02 - 2.mkv" in new_names
+
+    # Unsafe filename rejected by perform_rename
+    src = tmp_path / "valid.mkv"
+    src.touch()
+    results = perform_rename(
+        [{"old_path": str(src), "new_path": str(tmp_path / "bad:name.mkv")}]
+    )
+    assert results[0]["success"] is False
+    assert results[0]["error"]

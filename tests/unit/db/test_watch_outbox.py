@@ -314,3 +314,42 @@ def test_enqueue_watch_sync_events_coalesces_duplicates_within_same_batch(
     assert due[0]["event"] == "unwatched"
     assert due[0]["watched"] is False
     assert due[0]["created_at"] == 105.0
+
+
+def test_watch_outbox_service_enqueue_and_trigger_and_drain(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from lan_streamer.services.watch_outbox_service import WatchSyncOutboxService
+
+    session_factory = _build_session_factory(tmp_path / "outbox_service.db")
+    service = WatchSyncOutboxService(session_factory=session_factory)
+
+    # Empty events list is a no-op
+    service.enqueue_and_drain([])
+
+    with patch.object(service, "drain_all_due", return_value={}) as mock_drain:
+        service.enqueue_and_drain(
+            [
+                {
+                    "agent_url": "http://example.invalid:8080",
+                    "media_type": "episode",
+                    "remote_path": "/tv/Show/S01E01.mkv",
+                    "event": "complete",
+                    "watched": True,
+                }
+            ]
+        )
+        # Wait briefly for background thread to run
+        import time
+
+        deadline = time.monotonic() + 2.0
+        while not mock_drain.called and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert mock_drain.called
+
+        mock_drain.reset_mock()
+        service.trigger_drain_all()
+        deadline = time.monotonic() + 2.0
+        while not mock_drain.called and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert mock_drain.called
