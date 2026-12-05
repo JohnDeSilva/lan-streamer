@@ -338,6 +338,27 @@ def test_handle_missing_file_clears_version_paths_too(tmp_path: Path) -> None:
     assert result["versions"][1]["path"] == "/other/version.mkv"
 
 
+def test_handle_missing_file_promotes_surviving_version(tmp_path: Path) -> None:
+    """When primary path is gone but another version exists on disk, promote it."""
+    missing_path = str(tmp_path / "archive_gone.mkv")
+    surviving_file = tmp_path / "live_version.mkv"
+    surviving_file.write_text("live")
+
+    episode: dict[str, Any] = {
+        "name": "S07E01",
+        "path": missing_path,
+        "versions": [
+            {"path": missing_path, "video_codec": "h264"},
+            {"path": str(surviving_file), "video_codec": "h265"},
+        ],
+    }
+
+    result = _handle_missing_file(episode)
+    assert result["path"] == str(surviving_file)
+    assert result["versions"][0]["path"] is None
+    assert result["versions"][1]["path"] == str(surviving_file)
+
+
 # ---------------------------------------------------------------------------
 # _upgrade_orphan_versions
 # ---------------------------------------------------------------------------
