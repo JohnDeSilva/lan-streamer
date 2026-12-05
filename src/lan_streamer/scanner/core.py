@@ -693,6 +693,79 @@ def _episode_merge_key(episode: dict[str, Any]) -> tuple:
     return ("id", episode.get("name", ""))
 
 
+def _merge_episode_into_entry(
+    existing_entry: dict[str, Any],
+    episode: dict[str, Any],
+) -> None:
+    """Merge a duplicate/incoming episode dict into an existing entry in-place."""
+    existing_paths = {
+        v.get("path") for v in existing_entry.get("versions", []) if v.get("path")
+    }
+    incoming_versions = list(episode.get("versions", []))
+    if not incoming_versions and episode.get("path"):
+        incoming_versions = [{"path": episode["path"]}]
+    for version in incoming_versions:
+        if version.get("path") and version["path"] not in existing_paths:
+            existing_entry["versions"].append(version)
+            existing_paths.add(version["path"])
+    incoming_path = episode.get("path")
+    existing_path = existing_entry.get("path")
+    if (
+        incoming_path
+        and (not existing_path or not Path(str(existing_path)).exists())
+        and (Path(str(incoming_path)).exists() or not existing_path)
+    ):
+        existing_entry["path"] = incoming_path
+    if not existing_entry.get("name") and episode.get("name"):
+        existing_entry["name"] = episode["name"]
+
+    # Reconcile watched status and playback offset
+    existing_last_played = existing_entry.get("last_played_at") or 0
+    incoming_last_played = episode.get("last_played_at") or 0
+    previous_watched = bool(existing_entry.get("watched"))
+    if incoming_last_played > existing_last_played:
+        existing_entry["watched"] = bool(episode.get("watched"))
+        existing_entry["last_played_at"] = episode.get("last_played_at")
+        if episode.get("last_played_position") is not None:
+            existing_entry["last_played_position"] = episode.get("last_played_position")
+    elif existing_last_played > incoming_last_played:
+        pass
+    else:
+        if episode.get("watched") or existing_entry.get("watched"):
+            existing_entry["watched"] = True
+        if (
+            existing_entry.get("last_played_position") is None
+            and episode.get("last_played_position") is not None
+        ):
+            existing_entry["last_played_position"] = episode.get("last_played_position")
+    if bool(existing_entry.get("watched")) != previous_watched:
+        logger.info(
+            "merge_series_data changed episode watched status for '%s': %s -> %s "
+            "(existing_last_played=%s, incoming_last_played=%s)",
+            existing_entry.get("path") or existing_entry.get("name"),
+            previous_watched,
+            bool(existing_entry.get("watched")),
+            existing_last_played,
+            incoming_last_played,
+        )
+
+    # Reconcile episode metadata maps
+    if not existing_entry.get("tmdb_episode_identifier") and episode.get(
+        "tmdb_episode_identifier"
+    ):
+        existing_entry["tmdb_episode_identifier"] = episode["tmdb_episode_identifier"]
+    if not existing_entry.get("myanimelist_anime_id") and episode.get(
+        "myanimelist_anime_id"
+    ):
+        existing_entry["myanimelist_anime_id"] = episode["myanimelist_anime_id"]
+    if not existing_entry.get("myanimelist_episode_number") and episode.get(
+        "myanimelist_episode_number"
+    ):
+        existing_entry["myanimelist_episode_number"] = episode[
+            "myanimelist_episode_number"
+        ]
+
+
 def _merge_episodes_by_number(
     existing_episodes: list[dict[str, Any]],
     incoming_episodes: list[dict[str, Any]],
@@ -704,93 +777,10 @@ def _merge_episodes_by_number(
     """
     by_key: dict[tuple, dict[str, Any]] = {}
 
-    for episode in existing_episodes:
-        key = _episode_merge_key(episode)
-        entry = dict(episode)
-        entry_versions = list(episode.get("versions", []))
-        if not entry_versions and episode.get("path"):
-            entry_versions = [{"path": episode["path"]}]
-        entry["versions"] = entry_versions
-        by_key[key] = entry
-
-    for episode in incoming_episodes:
+    for episode in (*existing_episodes, *incoming_episodes):
         key = _episode_merge_key(episode)
         if key in by_key:
-            existing_entry = by_key[key]
-            existing_paths = {
-                v.get("path")
-                for v in existing_entry.get("versions", [])
-                if v.get("path")
-            }
-            incoming_versions = list(episode.get("versions", []))
-            if not incoming_versions and episode.get("path"):
-                incoming_versions = [{"path": episode["path"]}]
-            for version in incoming_versions:
-                if version.get("path") and version["path"] not in existing_paths:
-                    existing_entry["versions"].append(version)
-                    existing_paths.add(version["path"])
-            incoming_path = episode.get("path")
-            existing_path = existing_entry.get("path")
-            if (
-                incoming_path
-                and (not existing_path or not Path(str(existing_path)).exists())
-                and (Path(str(incoming_path)).exists() or not existing_path)
-            ):
-                existing_entry["path"] = incoming_path
-            if not existing_entry.get("name") and episode.get("name"):
-                existing_entry["name"] = episode["name"]
-
-            # Reconcile watched status and playback offset
-            existing_last_played = existing_entry.get("last_played_at") or 0
-            incoming_last_played = episode.get("last_played_at") or 0
-            previous_watched = bool(existing_entry.get("watched"))
-            if incoming_last_played > existing_last_played:
-                existing_entry["watched"] = bool(episode.get("watched"))
-                existing_entry["last_played_at"] = episode.get("last_played_at")
-                if episode.get("last_played_position") is not None:
-                    existing_entry["last_played_position"] = episode.get(
-                        "last_played_position"
-                    )
-            elif existing_last_played > incoming_last_played:
-                pass
-            else:
-                if episode.get("watched") or existing_entry.get("watched"):
-                    existing_entry["watched"] = True
-                if (
-                    existing_entry.get("last_played_position") is None
-                    and episode.get("last_played_position") is not None
-                ):
-                    existing_entry["last_played_position"] = episode.get(
-                        "last_played_position"
-                    )
-            if bool(existing_entry.get("watched")) != previous_watched:
-                logger.info(
-                    "merge_series_data changed episode watched status for '%s': %s -> %s "
-                    "(existing_last_played=%s, incoming_last_played=%s)",
-                    existing_entry.get("path") or existing_entry.get("name"),
-                    previous_watched,
-                    bool(existing_entry.get("watched")),
-                    existing_last_played,
-                    incoming_last_played,
-                )
-
-            # Reconcile episode metadata maps
-            if not existing_entry.get("tmdb_episode_identifier") and episode.get(
-                "tmdb_episode_identifier"
-            ):
-                existing_entry["tmdb_episode_identifier"] = episode[
-                    "tmdb_episode_identifier"
-                ]
-            if not existing_entry.get("myanimelist_anime_id") and episode.get(
-                "myanimelist_anime_id"
-            ):
-                existing_entry["myanimelist_anime_id"] = episode["myanimelist_anime_id"]
-            if not existing_entry.get("myanimelist_episode_number") and episode.get(
-                "myanimelist_episode_number"
-            ):
-                existing_entry["myanimelist_episode_number"] = episode[
-                    "myanimelist_episode_number"
-                ]
+            _merge_episode_into_entry(by_key[key], episode)
         else:
             entry = dict(episode)
             entry_versions = list(episode.get("versions", []))

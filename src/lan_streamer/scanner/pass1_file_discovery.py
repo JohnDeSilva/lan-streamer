@@ -184,11 +184,14 @@ def _link_existing_episodes(
             if vpath:
                 existing_by_path.setdefault(vpath, []).append(ep)
     existing_by_key: dict[tuple[str, int], dict[str, Any]] = {}
+    placeholder_by_number: dict[int, dict[str, Any]] = {}
     for ep in existing_episodes:
         ep_path = ep.get("path")
         ep_num = ep.get("episode_number") or 0
         if ep_path:
             existing_by_key[(ep_path, ep_num)] = ep
+        elif ep_num > 0 and ep_num not in placeholder_by_number:
+            placeholder_by_number[ep_num] = ep
         for version in ep.get("versions", []):
             vpath = version.get("path")
             if vpath and (vpath, ep_num) not in existing_by_key:
@@ -210,6 +213,10 @@ def _link_existing_episodes(
                 if id(candidate) not in matched_existing:
                     matched = candidate
                     break
+        if matched is None and scan_ep_num > 0 and scan_ep_num in placeholder_by_number:
+            candidate = placeholder_by_number[scan_ep_num]
+            if id(candidate) not in matched_existing:
+                matched = candidate
         if matched is not None:
             merged = {**matched, **scanned}
             merged["versions"] = scanned.get("versions", matched.get("versions", []))
@@ -223,8 +230,13 @@ def _link_existing_episodes(
     # episode matched via a version path is still carried forward under
     # its own main path so the old file record isn't silently dropped.
     linked_main_paths = {ep.get("path") for ep in linked if ep.get("path")}
+    linked_ep_numbers = {
+        ep.get("episode_number") for ep in linked if ep.get("episode_number")
+    }
     for ep in existing_episodes:
         ep_path = ep.get("path")
+        if not ep_path and ep.get("episode_number") in linked_ep_numbers:
+            continue
         if id(ep) not in matched_existing or (
             ep_path and ep_path not in linked_main_paths
         ):
