@@ -3960,3 +3960,53 @@ def test_scan_directories_merges_same_season_episodes_across_two_roots(
         str(season7_a / "Overlap Show - S07E01.mkv"),
         str(season7_b / "Overlap Show - S07E01.mp4"),
     }
+
+
+def test_merge_series_data_preserves_has_new_files() -> None:
+    """_has_new_files=True from one root is not clobbered by False from another."""
+    from lan_streamer.scanner.core import merge_series_data
+
+    existing: dict[str, Any] = {
+        "name": "Series",
+        "_has_new_files": True,
+        "seasons": {"Season 7": {"episodes": []}},
+    }
+    incoming: dict[str, Any] = {
+        "name": "Series",
+        "_has_new_files": False,
+        "seasons": {"Season 1": {"episodes": []}},
+    }
+
+    merged = merge_series_data(existing, incoming)
+    assert merged.get("_has_new_files") is True
+
+
+def test_merge_episodes_promotes_live_path_over_missing_existing_path(
+    tmp_path: Path,
+) -> None:
+    """Live incoming path replaces stale missing existing path during merge."""
+    from lan_streamer.scanner.core import _merge_episodes_by_number
+
+    missing_path = str(tmp_path / "deleted.mkv")
+    live_file = tmp_path / "live.mkv"
+    live_file.write_text("live")
+
+    existing_episodes = [
+        {
+            "episode_number": 1,
+            "path": missing_path,
+            "versions": [{"path": missing_path}],
+        }
+    ]
+    incoming_episodes = [
+        {
+            "episode_number": 1,
+            "path": str(live_file),
+            "versions": [{"path": str(live_file)}],
+        }
+    ]
+
+    merged = _merge_episodes_by_number(existing_episodes, incoming_episodes)
+    assert len(merged) == 1
+    assert merged[0]["path"] == str(live_file)
+    assert len(merged[0]["versions"]) == 2

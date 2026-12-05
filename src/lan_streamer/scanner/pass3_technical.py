@@ -72,7 +72,7 @@ def _upgrade_episode_metadata(
 
 
 def _handle_missing_file(episode: dict[str, Any]) -> dict[str, Any]:
-    """Set path to ``None`` when the underlying file no longer exists."""
+    """Clear missing path or promote a surviving version when a file is gone."""
     video_path: str | None = episode.get("path")
     if not video_path:
         return episode
@@ -84,10 +84,28 @@ def _handle_missing_file(episode: dict[str, Any]) -> dict[str, Any]:
         episode.get("name", "unknown"),
         video_path,
     )
-    episode["path"] = None
+    surviving_path: str | None = None
     for version in episode.get("versions", []):
-        if version.get("path") == video_path:
+        version_path = version.get("path")
+        if version_path == video_path:
             version["path"] = None
+        elif (
+            surviving_path is None
+            and isinstance(version_path, str)
+            and version_path
+            and Path(version_path).exists()
+        ):
+            surviving_path = version_path
+
+    if surviving_path is not None:
+        logger.info(
+            "Episode '%s' — promoting surviving version '%s' as primary path.",
+            episode.get("name", "unknown"),
+            surviving_path,
+        )
+        episode["path"] = surviving_path
+    else:
+        episode["path"] = None
     return episode
 
 
