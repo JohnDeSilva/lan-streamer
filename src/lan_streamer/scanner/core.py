@@ -266,6 +266,12 @@ def _scan_pass1(
             reverse=True,
         )
 
+        logger.info(
+            "Pass 1: scanning root directory '%s' (%d %s folders)",
+            root_directory,
+            len(series_dirs),
+            library_type,
+        )
         if detail_callback:
             detail_callback(
                 "root_total", {"root": root_directory, "total": len(series_dirs)}
@@ -337,7 +343,15 @@ def _scan_pass1(
 
             # Merge with existing entry when a series spans multiple root directories
             if series_name in library:
+                existing_season_count = len(library[series_name].get("seasons", {}))
                 series_data = merge_series_data(library[series_name], series_data)
+                logger.info(
+                    "Pass 1: merged series '%s' from '%s' into existing entry (%d -> %d seasons)",
+                    series_name,
+                    series_dir,
+                    existing_season_count,
+                    len(series_data.get("seasons", {})),
+                )
             library[series_name] = series_data
 
             if library_type == "movie":

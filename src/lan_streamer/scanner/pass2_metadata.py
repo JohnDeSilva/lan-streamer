@@ -310,8 +310,9 @@ def scan_series_pass2(
     is_locked = bool(existing_meta.get("locked_metadata", False))
     if is_locked:
         logger.info(
-            "Using locked TMDB metadata for '%s' (ID: %s)",
+            "Using locked TMDB metadata for '%s' at '%s' (ID: %s)",
             series_directory.name,
+            series_directory,
             existing_meta.get("tmdb_identifier", ""),
         )
         result = dict(existing_series_data)
@@ -457,7 +458,7 @@ def scan_series_pass2(
 
     result = clean_series_data(series_data) or series_data
     logger.info(
-        f"Completed Pass 2 metadata for series '{series_directory.name}', {len(result['seasons'])} seasons."
+        f"Completed Pass 2 metadata for series '{series_directory.name}' at '{series_directory}', {len(result['seasons'])} seasons."
     )
     return result
 

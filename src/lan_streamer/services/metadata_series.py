@@ -318,7 +318,7 @@ def _process_series_metadata(
 
     if has_new_files and not is_locked and not offline:
         logger.info(
-            f"New files detected in series '{series_name}'. Automatically pulling fresh metadata."
+            f"New files detected in series '{series_name}' at '{series_directory}'. Automatically pulling fresh metadata."
         )
         force_refresh = True
         if existing_tmdb_identifier and not tmdb_series:
