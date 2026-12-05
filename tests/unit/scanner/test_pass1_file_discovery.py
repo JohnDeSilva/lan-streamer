@@ -513,6 +513,7 @@ class TestLinkExistingEpisodes:
         linked = _link_existing_episodes(scanned, existing)
         # Version-matched entry merged, old main path carried forward
         assert len(linked) == 2
+
         assert linked[0]["watched"] is True
 
     def test_new_episode_no_match(self) -> None:
@@ -523,6 +524,7 @@ class TestLinkExistingEpisodes:
         linked = _link_existing_episodes(scanned, existing)
         # scanned (new) + existing (carried forward) = 2
         assert len(linked) == 2
+
         # The new episode should not have watched set
         assert "watched" not in linked[0]
 
@@ -536,6 +538,7 @@ class TestLinkExistingEpisodes:
 
         linked = _link_existing_episodes(scanned, existing)
         assert len(linked) == 2
+
         paths = {ep.get("path") for ep in linked}
         assert "/path/ep1.mkv" in paths
         assert "/path/ep2.mkv" in paths
@@ -587,6 +590,7 @@ class TestLinkExistingEpisodes:
         linked = _link_existing_episodes(scanned, existing)
         # Version-matched entry merged, old main path carried forward
         assert len(linked) == 2
+
         assert linked[0]["watched"] is True
         assert linked[0]["name"] == "S01E01.mkv"
 
@@ -603,6 +607,35 @@ class TestLinkExistingEpisodes:
         # and None not in scanned_paths evaluates as: None not in {"/path/ep1.mkv"}
         # which is True, so it *will* be carried forward. Let's verify the behavior.
         assert len(linked) == 2
+
+    def test_placeholder_matched_by_episode_number_and_not_duplicated(self) -> None:
+        """TMDB placeholder (path=None) merges into scanned file without duplicating."""
+        scanned = [
+            {
+                "path": "/media/tv/Show/Season 7/S07E01.mkv",
+                "name": "S07E01.mkv",
+                "episode_number": 1,
+                "versions": [{"path": "/media/tv/Show/Season 7/S07E01.mkv"}],
+            }
+        ]
+        existing: list[dict[str, Any]] = [
+            {
+                "path": None,
+                "name": "TMDB Ep 1",
+                "episode_number": 1,
+                "tmdb_number": 1,
+                "tmdb_episode_identifier": "7001",
+                "watched": True,
+                "versions": [],
+            }
+        ]
+
+        linked = _link_existing_episodes(scanned, existing)
+        assert len(linked) == 1
+        assert linked[0]["path"] == "/media/tv/Show/Season 7/S07E01.mkv"
+        assert linked[0]["watched"] is True
+        assert linked[0]["tmdb_episode_identifier"] == "7001"
+        assert len(linked[0]["versions"]) == 1
 
 
 # =========================================================================

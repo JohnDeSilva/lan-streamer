@@ -4012,6 +4012,117 @@ def test_merge_episodes_promotes_live_path_over_missing_existing_path(
     assert len(merged[0]["versions"]) == 2
 
 
+def test_merge_episodes_by_number_deduplicates_within_existing_without_clobbering_live_file(
+    tmp_path: Path,
+) -> None:
+    """Duplicate entries within existing_episodes preserve live file over placeholder."""
+    from lan_streamer.scanner.core import _merge_episodes_by_number
+
+    live_file = tmp_path / "S07E01.mkv"
+    live_file.write_text("live")
+
+    existing_episodes = [
+        {
+            "episode_number": 1,
+            "path": str(live_file),
+            "versions": [{"path": str(live_file)}],
+        },
+        {
+            "episode_number": 1,
+            "path": None,
+            "versions": [],
+            "watched": True,
+        },
+    ]
+    incoming_episodes = [
+        {
+            "episode_number": 1,
+            "path": None,
+            "versions": [],
+            "watched": True,
+        }
+    ]
+
+    merged = _merge_episodes_by_number(existing_episodes, incoming_episodes)
+    assert len(merged) == 1
+    assert merged[0]["path"] == str(live_file)
+    assert len(merged[0]["versions"]) == 1
+    assert merged[0]["watched"] is True
+
+
+def test_scan_directories_multi_root_promotes_preexisting_tmdb_only_season(
+    tmp_path: Path,
+) -> None:
+    """Multi-root Pass 1 preserves Root A files when existing_library has Season 7 placeholders."""
+    from lan_streamer.scanner.core import scan_directories
+
+    root_a = tmp_path / "media" / "tv"
+    root_b = tmp_path / "media_archive" / "tv"
+    s7_dir = root_a / "Canada's Drag Race" / "Season 7"
+    s7_dir.mkdir(parents=True)
+    ep1 = s7_dir / "Canada's Drag Race - S07E01.mkv"
+    ep2 = s7_dir / "Canada's Drag Race - S07E02.mkv"
+    ep1.write_text("ep1")
+    ep2.write_text("ep2")
+
+    s1_dir = root_b / "Canada's Drag Race" / "Season 1"
+    s1_dir.mkdir(parents=True)
+    s1_ep1 = s1_dir / "Canada's Drag Race - S01E01.mkv"
+    s1_ep1.write_text("s1ep1")
+
+    existing_library = {
+        "Canada's Drag Race": {
+            "metadata": {"name": "Canada's Drag Race", "tmdb_identifier": "94038"},
+            "seasons": {
+                "Season 1": {
+                    "metadata": {"name": "Season 1"},
+                    "episodes": [
+                        {
+                            "name": "S01E01",
+                            "path": str(s1_ep1),
+                            "episode_number": 1,
+                            "tmdb_number": 1,
+                            "versions": [{"path": str(s1_ep1)}],
+                        }
+                    ],
+                },
+                "Season 7": {
+                    "metadata": {"name": "Season 7"},
+                    "episodes": [
+                        {
+                            "name": "S7 Ep 1",
+                            "path": None,
+                            "episode_number": 1,
+                            "tmdb_number": 1,
+                            "versions": [],
+                        },
+                        {
+                            "name": "S7 Ep 2",
+                            "path": None,
+                            "episode_number": 2,
+                            "tmdb_number": 2,
+                            "versions": [],
+                        },
+                    ],
+                },
+            },
+        }
+    }
+
+    with patch("lan_streamer.db.get_directory_mtime", return_value=None):
+        result = scan_directories(
+            [str(root_a), str(root_b)],
+            media_type="tv",
+            existing_library=existing_library,
+            pass_number=1,
+        )
+
+    s7_episodes = result["Canada's Drag Race"]["seasons"]["Season 7"]["episodes"]
+    paths_by_number = {ep["episode_number"]: ep.get("path") for ep in s7_episodes}
+    assert paths_by_number == {1: str(ep1), 2: str(ep2)}
+    assert all(len(ep.get("versions", [])) == 1 for ep in s7_episodes)
+
+
 def test_scan_directories_invokes_callbacks_and_handles_worker_errors(tmp_path) -> None:
     """Pass 1 and Pass 2 invoke detail/season/movie callbacks and handle worker errors."""
     tv_root = tmp_path / "tv"
