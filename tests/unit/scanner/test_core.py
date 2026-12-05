@@ -4010,3 +4010,114 @@ def test_merge_episodes_promotes_live_path_over_missing_existing_path(
     assert len(merged) == 1
     assert merged[0]["path"] == str(live_file)
     assert len(merged[0]["versions"]) == 2
+
+
+def test_scan_directories_invokes_callbacks_and_handles_worker_errors(tmp_path) -> None:
+    """Pass 1 and Pass 2 invoke detail/season/movie callbacks and handle worker errors."""
+    tv_root = tmp_path / "tv"
+    show_dir = tv_root / "Good Show" / "Season 1"
+    show_dir.mkdir(parents=True)
+    (show_dir / "Good Show - S01E01.mkv").touch()
+
+    bad_dir = tv_root / "Bad Show" / "Season 1"
+    bad_dir.mkdir(parents=True)
+    (bad_dir / "Bad Show - S01E01.mkv").touch()
+
+    detail_events: list[tuple[str, dict[str, Any]]] = []
+    season_calls: list[tuple[str, str]] = []
+
+    def _detail_cb(event: str, payload: dict[str, Any]) -> None:
+        detail_events.append((event, payload))
+
+    def _season_cb(
+        series_name: str,
+        _series_data: dict[str, Any],
+        season_name: str,
+        _season_data: dict[str, Any],
+    ) -> None:
+        season_calls.append((series_name, season_name))
+
+    from lan_streamer.scanner.pass1_file_discovery import (
+        scan_series_pass1 as real_pass1,
+    )
+
+    def _pass1_side_effect(series_directory: Path, **kwargs: Any) -> Any:
+        if series_directory.name == "Bad Show":
+            raise RuntimeError("boom")
+        return real_pass1(series_directory, **kwargs)
+
+    with patch(
+        "lan_streamer.scanner.pass1_file_discovery.scan_series_pass1",
+        side_effect=_pass1_side_effect,
+    ):
+        pass1_res = scan_directories(
+            [str(tv_root)],
+            library_type="tv",
+            pass_number=1,
+            detail_callback=_detail_cb,
+            season_callback=_season_cb,
+        )
+
+    assert "Good Show" in pass1_res
+    assert "Bad Show" not in pass1_res
+    assert ("Good Show", "Season 1") in season_calls
+    assert any(
+        ev == "finish_folder" and p.get("skipped") is True for ev, p in detail_events
+    )
+
+    movie_root = tmp_path / "movies"
+    movie_dir = movie_root / "Sample Movie (2024)"
+    movie_dir.mkdir(parents=True)
+    (movie_dir / "Sample Movie (2024).mkv").touch()
+
+    movie_calls: list[str] = []
+    mock_tmdb = MagicMock()
+    mock_tmdb.is_configured.return_value = False
+    with (
+        patch("lan_streamer.services.metadata_movie.tmdb_client", mock_tmdb),
+        patch("lan_streamer.scanner.pass2_metadata.tmdb_client", mock_tmdb),
+    ):
+        pass1_movies = scan_directories(
+            [str(movie_root)],
+            library_type="movie",
+            pass_number=1,
+            movie_callback=lambda name, _data: movie_calls.append(name),
+            detail_callback=_detail_cb,
+        )
+        assert "Sample Movie (2024)" in movie_calls
+
+        pass2_movies = scan_directories(
+            [str(movie_root)],
+            library_type="movie",
+            existing_library=pass1_movies,
+            pass_number=2,
+            movie_callback=lambda name, _data: movie_calls.append(f"p2:{name}"),
+            detail_callback=_detail_cb,
+        )
+        assert "p2:Sample Movie (2024)" in movie_calls
+        assert "Sample Movie (2024)" in pass2_movies
+
+
+def test_consolidate_series_by_tmdb_handles_tmdb_id_and_non_dict() -> None:
+    """_consolidate_series_by_tmdb skips non-dicts and merges matching tmdb_id."""
+    from lan_streamer.scanner.core import LibraryDict, _consolidate_series_by_tmdb
+
+    library = LibraryDict(
+        {
+            "meta": "not-a-dict",
+            "Show A": {
+                "name": "Show A",
+                "metadata": {"tmdb_id": "777"},
+                "seasons": {"Season 1": {"episodes": []}},
+            },
+            "Show B": {
+                "name": "Show B",
+                "metadata": {"tmdb_id": "777"},
+                "seasons": {"Season 2": {"episodes": []}},
+            },
+        }
+    )
+    _consolidate_series_by_tmdb(library)
+    assert "Show A" in library
+    assert "Show B" not in library
+    assert sorted(library["Show A"]["seasons"].keys()) == ["Season 1", "Season 2"]

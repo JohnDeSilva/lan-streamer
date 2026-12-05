@@ -305,3 +305,61 @@ def test_consolidate_series_merges_same_name_even_when_tmdb_differs() -> None:
     seasons = consolidated["Yellowjackets"]["seasons"]
     assert "Season 1" in seasons
     assert "Season 2" in seasons
+
+
+def test_merge_movie_records_and_consolidate_edge_cases() -> None:
+    """Cover _merge_movie_records watch-time reconciliation and consolidate_library_data edges."""
+    from lan_streamer.services.tab_consolidation_service import _merge_movie_records
+
+    primary = {
+        "name": "Movie",
+        "path": "/m1.mkv",
+        "versions": [{"path": "/m1.mkv"}],
+        "watched": False,
+        "last_played_at": 100,
+    }
+    incoming_newer = {
+        "name": "Movie",
+        "path": "/m2.mkv",
+        "watched": True,
+        "last_played_at": 200,
+        "last_played_position": 42.5,
+        "myanimelist_anime_id": 9876,
+    }
+    merged_newer = _merge_movie_records(primary, incoming_newer)
+    assert merged_newer["watched"] is True
+    assert merged_newer["last_played_at"] == 200
+    assert merged_newer["last_played_position"] == 42.5
+    assert merged_newer["myanimelist_anime_id"] == 9876
+    assert len(merged_newer["versions"]) == 2
+
+    # Existing newer than incoming keeps existing watch state
+    merged_older = _merge_movie_records(
+        {**primary, "last_played_at": 300},
+        {**incoming_newer, "last_played_at": 100},
+    )
+    assert merged_older["last_played_at"] == 300
+
+    # Equal timestamps OR watched and fill missing position
+    merged_equal = _merge_movie_records(
+        {"name": "Movie", "watched": False, "last_played_at": 100, "versions": []},
+        {
+            "name": "Movie",
+            "watched": True,
+            "last_played_at": 100,
+            "last_played_position": 15.0,
+        },
+    )
+    assert merged_equal["watched"] is True
+    assert merged_equal["last_played_position"] == 15.0
+
+    # Plain dicts, invalid entries, and non-dict item entries
+    consolidated = consolidate_library_data(
+        [
+            {"ScalarMeta": "ignored", "Standalone": {"path": "/s.mkv"}},
+            "invalid_entry",  # type: ignore[list-item]
+            ("BadLib", "not_a_dict"),  # type: ignore[list-item]
+        ]
+    )
+    assert consolidated["ScalarMeta"] == "ignored"
+    assert "Standalone" in consolidated
