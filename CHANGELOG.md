@@ -1,3 +1,10 @@
+## v0.71.1 (2026-12-05)
+
+### Fix
+
+- Promote surviving version paths and preserve _has_new_files across multi-root merges
+- Improve scanner and metadata logging with directory and file paths
+
 ## v0.71.1rc0 (2026-12-05)
 
 ### Fix
