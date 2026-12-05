@@ -141,3 +141,49 @@ def test_episode_and_movie_details_dialogs_trigger_reencode(
         qtbot.addWidget(movie_dialog)
         movie_dialog.reencode_colorspace_button.click()
         controller.reencode_video_colorspace.assert_called_once_with(str(movie_file))
+
+
+def test_get_ffmpeg_command_fallbacks_and_missing_file(tmp_path) -> None:
+    """Cover _get_ffmpeg_command fallback paths, libplacebo OSError, and missing file error."""
+    import asyncio
+
+    from lan_streamer.backend.video_colorspace_worker import (
+        VideoColorSpaceError,
+        VideoColorSpaceWorker,
+        _ffmpeg_supports_libplacebo,
+        _get_ffmpeg_command,
+    )
+
+    with (
+        patch(
+            "lan_streamer.backend.video_colorspace_worker.shutil.which",
+            return_value=None,
+        ),
+        patch(
+            "lan_streamer.backend.video_colorspace_worker.Path.is_file",
+            side_effect=[False, True],
+        ),
+    ):
+        assert _get_ffmpeg_command() == "/usr/local/bin/ffmpeg"
+
+    with (
+        patch(
+            "lan_streamer.backend.video_colorspace_worker.shutil.which",
+            return_value=None,
+        ),
+        patch(
+            "lan_streamer.backend.video_colorspace_worker.Path.is_file",
+            return_value=False,
+        ),
+    ):
+        assert _get_ffmpeg_command() == "ffmpeg"
+
+    with patch(
+        "lan_streamer.backend.video_colorspace_worker.async_run_subprocess",
+        side_effect=OSError("no ffmpeg"),
+    ):
+        assert asyncio.run(_ffmpeg_supports_libplacebo("ffmpeg")) is False
+
+    worker = VideoColorSpaceWorker(str(tmp_path / "missing.mkv"))
+    with pytest.raises(VideoColorSpaceError, match="does not exist"):
+        asyncio.run(worker.run_async())

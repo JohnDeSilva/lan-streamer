@@ -1096,3 +1096,73 @@ class TestScanDirectoriesPasses:
         result = scan_directories([str(tmp_path)], library_type="movie", pass_number=1)
         # No video file found - should not add this as a movie
         assert len(result) == 0
+
+
+class TestVersioningAndParserCoverage:
+    """Cover edge cases in versioning.py and parser.py."""
+
+    def test_version_score_and_choose_active_version_edges(self) -> None:
+        from lan_streamer.scanner.versioning import (
+            choose_active_version,
+            get_version_score_key,
+        )
+
+        assert choose_active_version([]) == {}
+        score = get_version_score_key(
+            {
+                "resolution": "invalidxres",
+                "bit_rate": "not_an_int",
+                "video_codec": "hevc",
+                "audio_tracks": [
+                    {"codec": "truehd"},
+                    {"codec": "aac"},
+                    {"codec": "unknown_audio"},
+                ],
+            }
+        )
+        assert score == (0, 0, 3, 6)
+
+    def test_has_video_files_shallow_and_recursive(self, tmp_path) -> None:
+        from lan_streamer.scanner.parser import has_video_files, has_video_files_shallow
+
+        nested = tmp_path / "Show" / "Season 1"
+        nested.mkdir(parents=True)
+        (nested / "ep1.mkv").write_bytes(b"0")
+        assert has_video_files(tmp_path / "Show") is True
+        assert has_video_files_shallow(tmp_path / "Show") is True
+        assert has_video_files(tmp_path / "does_not_exist") is False
+        assert has_video_files_shallow(tmp_path / "does_not_exist") is False
+
+    def test_metadata_movie_extract_helpers(self) -> None:
+        from lan_streamer.services.metadata_movie import (
+            _extract_content_rating,
+            _extract_related_movie_summaries,
+        )
+
+        assert _extract_content_rating("not_a_dict") == ""
+        assert _extract_content_rating({"results": "not_a_list"}) == ""
+        assert (
+            _extract_content_rating(
+                {
+                    "results": [
+                        "bad",
+                        {
+                            "iso_3166_1": "GB",
+                            "release_dates": [
+                                "bad",
+                                {"certification": ""},
+                                {"certification": "15"},
+                            ],
+                        },
+                    ]
+                }
+            )
+            == "15"
+        )
+        assert _extract_related_movie_summaries("not_a_dict") == []
+        assert _extract_related_movie_summaries({"results": "not_a_list"}) == []
+        summaries = _extract_related_movie_summaries(
+            {"results": ["bad", {"title": "NoId"}, {"id": 42, "title": "Good"}]}
+        )
+        assert len(summaries) == 1
+        assert summaries[0]["id"] == 42
