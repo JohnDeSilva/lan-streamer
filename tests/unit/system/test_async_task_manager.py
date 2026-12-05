@@ -747,3 +747,44 @@ def test_schedule_interval_factory_raises(
 # ---------------------------------------------------------------------------
 # Large number of tasks for stop_all
 # ---------------------------------------------------------------------------
+
+
+def test_cancel_and_await_all_drains_pending_tasks(
+    event_loop: asyncio.AbstractEventLoop,
+    manager: AsyncTaskManager,
+) -> None:
+    """cancel_and_await_all cancels and awaits all tracked tasks cleanly."""
+
+    async def _run() -> None:
+        manager.create_task(asyncio.sleep(10), name="long_task")
+        await manager.cancel_and_await_all()
+        assert not manager.is_task_running("long_task")
+        # Calling again when empty is a no-op
+        await manager.cancel_and_await_all()
+
+    event_loop.run_until_complete(_run())
+
+
+def test_qt_log_handler_emit_ignores_deleted_emitter() -> None:
+    """QtLogHandler.emit skips Qt signal emission when emitter is invalid/deleted."""
+    import logging
+    from unittest.mock import patch
+
+    from lan_streamer.system.logging_handler import QtLogHandler
+
+    handler = QtLogHandler()
+    record = logging.LogRecord(
+        name="test",
+        level=logging.ERROR,
+        pathname=__file__,
+        lineno=1,
+        msg="teardown message",
+        args=(),
+        exc_info=None,
+    )
+    with patch(
+        "lan_streamer.system.logging_handler.shiboken6.isValid", return_value=False
+    ):
+        handler.emit(record)
+    assert len(handler.buffer) == 1
+    assert handler.buffer[0][0] == "teardown message"
