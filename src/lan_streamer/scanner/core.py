@@ -729,8 +729,14 @@ def _merge_episodes_by_number(
                 if version.get("path") and version["path"] not in existing_paths:
                     existing_entry["versions"].append(version)
                     existing_paths.add(version["path"])
-            if not existing_entry.get("path") and episode.get("path"):
-                existing_entry["path"] = episode["path"]
+            incoming_path = episode.get("path")
+            existing_path = existing_entry.get("path")
+            if (
+                incoming_path
+                and (not existing_path or not Path(str(existing_path)).exists())
+                and (Path(str(incoming_path)).exists() or not existing_path)
+            ):
+                existing_entry["path"] = incoming_path
             if not existing_entry.get("name") and episode.get("name"):
                 existing_entry["name"] = episode["name"]
 
@@ -808,6 +814,8 @@ def merge_series_data(
     from lan_streamer.scanner.parser import _parse_season_number
 
     merged = {**existing, **incoming}
+    if existing.get("_has_new_files") or incoming.get("_has_new_files"):
+        merged["_has_new_files"] = True
     existing_seasons = existing.get("seasons", {})
     incoming_seasons = incoming.get("seasons", {})
     merged_seasons: dict[str, Any] = {}
