@@ -200,8 +200,13 @@ def _process_season_metadata(
                     f"from directory name '{season_name}')."
                 )
             else:
+                series_label = (
+                    series_data.get("metadata", {}).get("name")
+                    or season_directory.parent.name
+                )
                 logger.info(
-                    f"Fetching TMDB episodes list for series ID '{series_data['_tmdb_series_id']}', season index '{season_index}'"
+                    f"Fetching TMDB episodes list for series '{series_label}' (ID '{series_data['_tmdb_series_id']}'), "
+                    f"season index '{season_index}' at '{season_directory}'"
                 )
                 tmdb_episodes = tmdb_client.get_episodes(
                     series_data["_tmdb_series_id"], season_index
@@ -636,7 +641,7 @@ def _refresh_existing_episode_metadata(
         if matched.get("runtime"):
             runtime = matched.get("runtime")
         logger.info(
-            f"Refreshed existing episode '{episode_name}' from TMDB: '{tmdb_name}'"
+            f"Refreshed existing episode '{episode_name}' at '{episode_file}' from TMDB: '{tmdb_name}'"
         )
     return (
         tmdb_episode_identifier,
@@ -690,7 +695,7 @@ def _match_fresh_episode_metadata(
         runtime = placeholder_episode.get("runtime", 0)
         jellyfin_id = placeholder_episode.get("jellyfin_id", "")
         logger.info(
-            f"Matched '{episode_name}' to existing placeholder episode S{season_name} E{tmdb_number}"
+            f"Matched '{episode_name}' at '{episode_file}' to existing placeholder episode S{season_name} E{tmdb_number}"
         )
     elif parsed:
         _, episode_number = parsed

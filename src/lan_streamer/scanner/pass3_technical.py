@@ -132,8 +132,9 @@ def scan_series_pass3(
     """
     series_name: str = existing_series_data.get("name", series_directory.name)
     logger.info(
-        "Pass 3 (technical) for '%s' (force_refresh=%s).",
+        "Pass 3 (technical) for '%s' at '%s' (force_refresh=%s).",
         series_name,
+        series_directory,
         force_refresh,
     )
 
@@ -144,7 +145,11 @@ def scan_series_pass3(
             _upgrade_episode_metadata(episode, force_refresh)
             _handle_missing_file(episode)
 
-    logger.info("Pass 3 (technical) finished for '%s'.", series_name)
+    logger.info(
+        "Pass 3 (technical) finished for '%s' at '%s'.",
+        series_name,
+        series_directory,
+    )
     return existing_series_data
 
 
@@ -165,8 +170,9 @@ def scan_movie_pass3(
     """
     movie_name: str = existing_movie_data.get("name", series_directory.name)
     logger.info(
-        "Pass 3 (technical) for movie '%s' (force_refresh=%s).",
+        "Pass 3 (technical) for movie '%s' at '%s' (force_refresh=%s).",
         movie_name,
+        series_directory,
         force_refresh,
     )
 
@@ -174,5 +180,9 @@ def scan_movie_pass3(
     _handle_missing_file(existing_movie_data)
     _upgrade_orphan_versions(existing_movie_data, movie_name)
 
-    logger.info("Pass 3 (technical) finished for movie '%s'.", movie_name)
+    logger.info(
+        "Pass 3 (technical) finished for movie '%s' at '%s'.",
+        movie_name,
+        series_directory,
+    )
     return existing_movie_data
