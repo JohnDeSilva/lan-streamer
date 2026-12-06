@@ -341,17 +341,10 @@ def _scan_pass1(
                     )
                 continue
 
-            # Merge with existing entry when a series spans multiple root directories
-            if series_name in library:
-                existing_season_count = len(library[series_name].get("seasons", {}))
-                series_data = merge_series_data(library[series_name], series_data)
-                logger.info(
-                    "Pass 1: merged series '%s' from '%s' into existing entry (%d -> %d seasons)",
-                    series_name,
-                    series_dir,
-                    existing_season_count,
-                    len(series_data.get("seasons", {})),
-                )
+            # Merge with existing entry when an item spans multiple root directories
+            series_data = _merge_pass1_entry(
+                library, series_name, series_data, series_dir, library_type
+            )
             library[series_name] = series_data
 
             if library_type == "movie":
@@ -367,23 +360,65 @@ def _scan_pass1(
                     {"root": root_directory, "folder": series_name, "skipped": False},
                 )
 
-    # Merge seasons from existing_library for series found on disk
-    # (e.g., when a series spans root directories not all scanned in this pass).
-    if existing_library:
-        for series_name in list(library.keys()):
-            existing_data = existing_library.get(series_name)
-            if existing_data and existing_data.get("seasons"):
-                library[series_name] = merge_series_data(
-                    existing_data, library[series_name]
-                )
-
-    # Non-destructive: preserve entries not found on disk.
-    if existing_library:
-        for old_name, old_data in existing_library.items():
-            if old_name not in library:
-                library[old_name] = old_data
+    _merge_existing_library_entries(library, existing_library, library_type)
 
     return library
+
+
+def _merge_pass1_entry(
+    library: LibraryDict,
+    entry_name: str,
+    entry_data: dict[str, Any],
+    entry_dir: Path,
+    library_type: str,
+) -> dict[str, Any]:
+    """Merge *entry_data* into *library[entry_name]* when spanning multiple roots."""
+    if entry_name not in library:
+        return entry_data
+    if library_type == "movie":
+        existing_version_count = len(library[entry_name].get("versions", []))
+        merged = merge_movie_data(library[entry_name], entry_data)
+        logger.info(
+            "Pass 1: merged movie '%s' from '%s' into existing entry (%d -> %d versions)",
+            entry_name,
+            entry_dir,
+            existing_version_count,
+            len(merged.get("versions", [])),
+        )
+        return merged
+    existing_season_count = len(library[entry_name].get("seasons", {}))
+    merged = merge_series_data(library[entry_name], entry_data)
+    logger.info(
+        "Pass 1: merged series '%s' from '%s' into existing entry (%d -> %d seasons)",
+        entry_name,
+        entry_dir,
+        existing_season_count,
+        len(merged.get("seasons", {})),
+    )
+    return merged
+
+
+def _merge_existing_library_entries(
+    library: LibraryDict,
+    existing_library: dict[str, Any] | None,
+    library_type: str,
+) -> None:
+    """Merge existing DB seasons/versions and preserve entries not found on disk."""
+    if not existing_library:
+        return
+    for series_name in list(library.keys()):
+        existing_data = existing_library.get(series_name)
+        if not existing_data:
+            continue
+        if library_type == "movie":
+            library[series_name] = merge_movie_data(existing_data, library[series_name])
+        elif existing_data.get("seasons"):
+            library[series_name] = merge_series_data(
+                existing_data, library[series_name]
+            )
+    for old_name, old_data in existing_library.items():
+        if old_name not in library:
+            library[old_name] = old_data
 
 
 # =============================================================================
@@ -874,4 +909,100 @@ def merge_series_data(
             merged_seasons[season_name] = season_dict
 
     merged["seasons"] = merged_seasons
+    return merged
+
+
+def merge_movie_data(
+    existing: dict[str, Any], incoming: dict[str, Any]
+) -> dict[str, Any]:
+    """Merge two movie data dicts, combining file versions and preserving metadata."""
+    from lan_streamer.scanner.versioning import choose_active_version
+
+    merged: dict[str, Any] = {**existing, **incoming}
+    merged["versions"] = list(existing.get("versions", []))
+    if not merged["versions"] and existing.get("path"):
+        merged["versions"] = [{"path": existing["path"]}]
+
+    # Preserve non-empty metadata fields from existing when incoming is blank/stub.
+    for key in (
+        "tmdb_identifier",
+        "tmdb_name",
+        "overview",
+        "poster_path",
+        "backdrop_path",
+        "year",
+        "rating",
+        "genre",
+        "runtime",
+        "jellyfin_id",
+        "myanimelist_anime_id",
+        "imdb_identifier",
+        "origin_country",
+        "status",
+        "content_rating",
+        "collection_identifier",
+        "collection_name",
+        "default_path",
+    ):
+        if not merged.get(key) and existing.get(key):
+            merged[key] = existing[key]
+    if existing.get("locked_metadata") or incoming.get("locked_metadata"):
+        merged["locked_metadata"] = True
+
+    _merge_episode_into_entry(merged, incoming)
+
+    # Upgrade technical metadata on matching version paths if one side is populated.
+    existing_by_path = {
+        v["path"]: v
+        for v in existing.get("versions", [])
+        if isinstance(v, dict) and v.get("path")
+    }
+    incoming_by_path = {
+        v["path"]: v
+        for v in incoming.get("versions", [])
+        if isinstance(v, dict) and v.get("path")
+    }
+    for version in merged["versions"]:
+        version_path = version.get("path") if isinstance(version, dict) else None
+        if not version_path:
+            continue
+        other = incoming_by_path.get(version_path) or existing_by_path.get(version_path)
+        if not other:
+            continue
+        for tech_key in (
+            "video_codec",
+            "resolution",
+            "bit_rate",
+            "audio_tracks",
+            "subtitle_tracks",
+        ):
+            cur_val = version.get(tech_key)
+            other_val = other.get(tech_key)
+            if (
+                (not cur_val or cur_val == "Unknown")
+                and other_val
+                and other_val != "Unknown"
+            ):
+                version[tech_key] = other_val
+
+    explicit_default = merged.get("default_path") or None
+    live_versions = [
+        v
+        for v in merged["versions"]
+        if isinstance(v, dict) and v.get("path") and Path(str(v["path"])).exists()
+    ]
+    candidate_versions = live_versions or merged["versions"]
+    active = choose_active_version(candidate_versions, explicit_default)
+    if active.get("path"):
+        merged["path"] = active["path"]
+        for tech_key in (
+            "video_codec",
+            "resolution",
+            "bit_rate",
+            "audio_tracks",
+            "subtitle_tracks",
+        ):
+            if active.get(tech_key) is not None:
+                merged[tech_key] = active[tech_key]
+
     return merged

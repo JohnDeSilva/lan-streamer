@@ -4232,3 +4232,126 @@ def test_consolidate_series_by_tmdb_handles_tmdb_id_and_non_dict() -> None:
     assert "Show A" in library
     assert "Show B" not in library
     assert sorted(library["Show A"]["seasons"].keys()) == ["Season 1", "Season 2"]
+
+
+def _probe_by_filename(path_str: str) -> dict[str, Any]:
+    """Return mock ffprobe resolution/codec keyed by filename."""
+    if "2160p" in path_str or "4k" in path_str.lower():
+        return {
+            "video_codec": "hevc",
+            "resolution": "3840x2160",
+            "bit_rate": 25_000_000,
+            "audio_tracks": [],
+            "subtitle_tracks": [],
+        }
+    return {
+        "video_codec": "h264",
+        "resolution": "1920x1080",
+        "bit_rate": 8_000_000,
+        "audio_tracks": [],
+        "subtitle_tracks": [],
+    }
+
+
+def test_scan_directories_multi_root_movie_combines_versions_and_defaults_highest_res(
+    tmp_path: Path,
+) -> None:
+    """Movies spanning two root dirs combine versions and default to 4K."""
+    from lan_streamer.scanner.core import scan_directories
+
+    root_a = tmp_path / "movies_hd"
+    root_b = tmp_path / "movies_4k"
+    dir_a = root_a / "Inception (2010)"
+    dir_b = root_b / "Inception (2010)"
+    dir_a.mkdir(parents=True)
+    dir_b.mkdir(parents=True)
+    file_1080 = dir_a / "Inception.1080p.mkv"
+    file_4k = dir_b / "Inception.2160p.mkv"
+    file_1080.write_text("hd")
+    file_4k.write_text("4k")
+
+    with (
+        patch("lan_streamer.db.get_directory_mtime", return_value=None),
+        patch("lan_streamer.scanner.pass2_metadata.tmdb_client") as mock_tmdb,
+        patch(
+            "lan_streamer.scanner.pass3_technical.get_detailed_file_info",
+            side_effect=_probe_by_filename,
+        ),
+    ):
+        mock_tmdb.is_configured.return_value = False
+        result = scan_directories(
+            [str(root_a), str(root_b)],
+            library_type="movie",
+        )
+
+    movie = result["Inception (2010)"]
+    version_paths = {v["path"] for v in movie["versions"]}
+    assert version_paths == {str(file_1080), str(file_4k)}
+    assert movie["path"] == str(file_4k)
+    assert movie["resolution"] == "3840x2160"
+    assert movie["default_path"] is None
+
+
+def test_scan_directories_same_root_movie_combines_versions_and_defaults_highest_res(
+    tmp_path: Path,
+) -> None:
+    """Multiple movie files in one folder combine versions and default to 4K."""
+    from lan_streamer.scanner.core import scan_directories
+
+    root = tmp_path / "movies"
+    movie_dir = root / "Inception (2010)"
+    movie_dir.mkdir(parents=True)
+    file_1080 = movie_dir / "Inception.1080p.mkv"
+    file_4k = movie_dir / "Inception.2160p.mkv"
+    file_1080.write_text("hd")
+    file_4k.write_text("4k")
+
+    with (
+        patch("lan_streamer.db.get_directory_mtime", return_value=None),
+        patch("lan_streamer.scanner.pass2_metadata.tmdb_client") as mock_tmdb,
+        patch(
+            "lan_streamer.scanner.pass3_technical.get_detailed_file_info",
+            side_effect=_probe_by_filename,
+        ),
+    ):
+        mock_tmdb.is_configured.return_value = False
+        result = scan_directories([str(root)], library_type="movie")
+
+    movie = result["Inception (2010)"]
+    version_paths = {v["path"] for v in movie["versions"]}
+    assert version_paths == {str(file_1080), str(file_4k)}
+    assert movie["path"] == str(file_4k)
+    assert movie["resolution"] == "3840x2160"
+
+
+def test_scan_movie_pass3_respects_explicit_default_path(tmp_path: Path) -> None:
+    """Explicit default_path override is preserved over higher resolution version."""
+    from lan_streamer.scanner.pass3_technical import scan_movie_pass3
+
+    movie_dir = tmp_path / "Inception (2010)"
+    movie_dir.mkdir(parents=True)
+    file_1080 = movie_dir / "Inception.1080p.mkv"
+    file_4k = movie_dir / "Inception.2160p.mkv"
+    file_1080.write_text("hd")
+    file_4k.write_text("4k")
+
+    movie_data: dict[str, Any] = {
+        "name": "Inception (2010)",
+        "path": str(file_1080),
+        "default_path": str(file_1080),
+        "video_codec": "Unknown",
+        "resolution": "Unknown",
+        "versions": [
+            {"path": str(file_1080), "video_codec": "Unknown", "resolution": "Unknown"},
+            {"path": str(file_4k), "video_codec": "Unknown", "resolution": "Unknown"},
+        ],
+    }
+
+    with patch(
+        "lan_streamer.scanner.pass3_technical.get_detailed_file_info",
+        side_effect=_probe_by_filename,
+    ):
+        updated = scan_movie_pass3(movie_dir, movie_data)
+
+    assert updated["path"] == str(file_1080)
+    assert updated["resolution"] == "1920x1080"

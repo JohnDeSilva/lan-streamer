@@ -784,3 +784,104 @@ def test_movie_detail_fetches_tmdb_cast_and_caches_profiles_for_remote_movie(
     assert main_layout.indexOf(view._cast_header) < main_layout.indexOf(
         view._related_header
     )
+
+
+def test_movie_detail_version_selector_defaults_to_highest_res_and_switches(
+    qtbot, tmp_path
+) -> None:
+    """MovieDetailView shows a version selector for multi-file movies and switches active file."""
+    from unittest.mock import MagicMock
+
+    path_1080 = str(tmp_path / "Inception.1080p.mkv")
+    path_4k = str(tmp_path / "Inception.2160p.mkv")
+
+    controller = MagicMock()
+    controller.is_video_playing = False
+    controller.current_library_name = "Movies"
+    controller.cached_library_data = {
+        "Inception (2010)": {
+            "name": "Inception (2010)",
+            "tmdb_name": "Inception",
+            "path": path_4k,
+            "resolution": "3840x2160",
+            "video_codec": "hevc",
+            "versions": [
+                {
+                    "path": path_1080,
+                    "resolution": "1920x1080",
+                    "video_codec": "h264",
+                    "bit_rate": 8_000_000,
+                },
+                {
+                    "path": path_4k,
+                    "resolution": "3840x2160",
+                    "video_codec": "hevc",
+                    "bit_rate": 25_000_000,
+                },
+            ],
+        }
+    }
+
+    view = MovieDetailView(controller)
+    qtbot.addWidget(view)
+
+    with patch(
+        "lan_streamer.providers.tmdb.tmdb_client.is_configured", return_value=False
+    ):
+        view.populate_movie_details("Inception (2010)")
+
+    assert not view.version_selector.isHidden()
+    assert view.version_selector.count() == 2
+    assert view.version_selector.itemData(0) == path_4k
+    assert view.version_selector.itemData(1) == path_1080
+    assert view.version_selector.currentData() == path_4k
+    assert view._current_movie_path == path_4k
+
+    # Switch to 1080p version
+    view.version_selector.setCurrentIndex(1)
+    assert view._current_movie_path == path_1080
+    controller.update_movie_metadata.assert_called_once()
+    call_args = controller.update_movie_metadata.call_args[0]
+    assert call_args[0] == "Inception (2010)"
+    assert call_args[1] == path_4k
+    assert call_args[2]["default_path"] == path_1080
+    assert call_args[2]["path"] == path_1080
+    assert call_args[2]["resolution"] == "1920x1080"
+
+    # Clicking Play Movie requests playback of the newly selected 1080p file
+    view._on_play_clicked()
+    controller.playback_requested.emit.assert_called_with(path_1080)
+
+
+def test_movie_detail_version_selector_hidden_for_single_file(qtbot, tmp_path) -> None:
+    """MovieDetailView hides the version selector when a movie has only one file."""
+    from unittest.mock import MagicMock
+
+    path_1080 = str(tmp_path / "Inception.1080p.mkv")
+
+    controller = MagicMock()
+    controller.is_video_playing = False
+    controller.current_library_name = "Movies"
+    controller.cached_library_data = {
+        "Inception (2010)": {
+            "name": "Inception (2010)",
+            "path": path_1080,
+            "versions": [
+                {
+                    "path": path_1080,
+                    "resolution": "1920x1080",
+                    "video_codec": "h264",
+                }
+            ],
+        }
+    }
+
+    view = MovieDetailView(controller)
+    qtbot.addWidget(view)
+
+    with patch(
+        "lan_streamer.providers.tmdb.tmdb_client.is_configured", return_value=False
+    ):
+        view.populate_movie_details("Inception (2010)")
+
+    assert view.version_selector.isHidden()

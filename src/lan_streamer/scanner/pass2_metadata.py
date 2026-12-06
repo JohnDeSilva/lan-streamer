@@ -611,10 +611,11 @@ def scan_movie_pass2(
     versions: list[dict[str, Any]] = existing_movie_data.get("versions", [])
     if not versions and existing_movie_data.get("path"):
         versions = [get_stub_file_info(existing_movie_data["path"])]
-    default_path = existing_movie_data.get("default_path") or existing_movie_data.get(
-        "path"
+    explicit_default_path = existing_movie_data.get("default_path") or None
+    fallback_path = existing_movie_data.get("path")
+    active_version = choose_active_version(
+        versions, explicit_default_path or fallback_path
     )
-    active_version = choose_active_version(versions, default_path)
     video_path: str | None = active_version.get("path")
     if not video_path:
         logger.warning(f"Movie '{folder_name}': no valid video path in existing data.")
@@ -665,7 +666,7 @@ def scan_movie_pass2(
         ctime=movie_date_added,
         active_version=active_version,
         versions=versions,
-        default_path=default_path,
+        default_path=explicit_default_path,
         is_movie_changed=existing_movie_data.get("_changed", True),
         last_scanned_mtime=existing_movie_data.get("last_scanned_mtime"),
     )
