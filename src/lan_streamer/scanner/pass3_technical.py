@@ -198,6 +198,35 @@ def scan_movie_pass3(
     _handle_missing_file(existing_movie_data)
     _upgrade_orphan_versions(existing_movie_data, movie_name)
 
+    versions = existing_movie_data.get("versions")
+    if isinstance(versions, list) and versions:
+        from lan_streamer.scanner.versioning import choose_active_version
+
+        live_versions = [
+            v
+            for v in versions
+            if isinstance(v, dict) and v.get("path") and Path(str(v["path"])).exists()
+        ]
+        candidate_versions = live_versions or versions
+        raw_default = existing_movie_data.get("default_path")
+        explicit_default = (
+            raw_default if isinstance(raw_default, str) and raw_default else None
+        )
+        active_version = choose_active_version(candidate_versions, explicit_default)
+        active_path = active_version.get("path")
+        if active_path:
+            if existing_movie_data.get("path") != active_path:
+                logger.info(
+                    "Movie '%s': selecting highest-quality active version '%s' (%s).",
+                    movie_name,
+                    active_path,
+                    active_version.get("resolution") or "Unknown",
+                )
+            existing_movie_data["path"] = active_path
+            for field in _UPGRADE_FIELDS:
+                if active_version.get(field) is not None:
+                    existing_movie_data[field] = active_version[field]
+
     logger.info(
         "Pass 3 (technical) finished for movie '%s' at '%s'.",
         movie_name,

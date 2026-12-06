@@ -17,6 +17,7 @@ from PySide6.QtGui import (
     QPolygon,
 )
 from PySide6.QtWidgets import (
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -32,6 +33,10 @@ from sqlalchemy import select
 
 from lan_streamer.db.connection import get_session
 from lan_streamer.db.models import Movie
+from lan_streamer.scanner.versioning import (
+    choose_active_version,
+    get_version_score_key,
+)
 from lan_streamer.system.config import config
 from lan_streamer.ui_views.proxy import QPixmap
 
@@ -286,6 +291,22 @@ class MovieDetailView(QWidget):
         self.play_button.clicked.connect(self._on_play_clicked)
         actions_layout.addWidget(self.play_button)
 
+        self.version_selector: QComboBox = QComboBox()
+        self.version_selector.setObjectName("movieVersionSelector")
+        self.version_selector.setMinimumWidth(220)
+        self.version_selector.setMaximumWidth(380)
+        self.version_selector.setStyleSheet(
+            "QComboBox { background-color: rgba(30, 41, 59, 0.9); color: #E2E8F0; "
+            "border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 6px; "
+            "padding: 6px 10px; font-size: 12px; }"
+            "QComboBox::drop-down { border: none; }"
+            "QComboBox QAbstractItemView { background-color: #0F172A; color: #E2E8F0; "
+            "selection-background-color: #1D4ED8; }"
+        )
+        self.version_selector.setVisible(False)
+        self.version_selector.currentIndexChanged.connect(self._on_version_selected)
+        actions_layout.addWidget(self.version_selector)
+
         movie_details_button: QPushButton = QPushButton("Movie Details")
         movie_details_button.setObjectName("movieDetailsButton")
         movie_details_button.clicked.connect(
@@ -321,6 +342,7 @@ class MovieDetailView(QWidget):
             movie_name, {}
         )
         self._current_movie_path = movie_record.get("path", "")
+        self._populate_version_selector(movie_record)
 
         movie_display_title: str = movie_record.get("tmdb_name") or movie_name
         self.title_label.setText(movie_display_title)
@@ -702,10 +724,26 @@ class MovieDetailView(QWidget):
 
         versions = movie_record.get("versions")
         if isinstance(versions, list) and versions:
-            first_version = versions[0]
-            if isinstance(first_version, dict):
-                resolution = first_version.get("resolution") or ""
-                video_codec = first_version.get("video_codec") or ""
+            preferred_path = (
+                self._current_movie_path
+                or movie_record.get("default_path")
+                or movie_record.get("path")
+            )
+            active_version = next(
+                (
+                    version
+                    for version in versions
+                    if isinstance(version, dict)
+                    and version.get("path") == preferred_path
+                ),
+                choose_active_version(
+                    [version for version in versions if isinstance(version, dict)],
+                    preferred_path,
+                ),
+            )
+            if isinstance(active_version, dict):
+                resolution = active_version.get("resolution") or ""
+                video_codec = active_version.get("video_codec") or ""
                 quality_text = " ".join(
                     part for part in (str(resolution), str(video_codec).upper()) if part
                 )
@@ -1390,6 +1428,108 @@ class MovieDetailView(QWidget):
             self.back_requested.emit()
 
     @Slot()
+    def _populate_version_selector(self, movie_record: dict[str, Any]) -> None:
+        """Populate the hero version selector when a movie has multiple files."""
+        self.version_selector.blockSignals(True)
+        self.version_selector.clear()
+
+        raw_versions = movie_record.get("versions") or []
+        valid_versions = [
+            version
+            for version in raw_versions
+            if isinstance(version, dict) and version.get("path")
+        ]
+        if len(valid_versions) <= 1:
+            self.version_selector.setVisible(False)
+            self.version_selector.blockSignals(False)
+            return
+
+        sorted_versions = sorted(
+            valid_versions, key=get_version_score_key, reverse=True
+        )
+        preferred_path = (
+            movie_record.get("default_path")
+            or movie_record.get("path")
+            or sorted_versions[0].get("path")
+        )
+        selected_index = 0
+        for index, version in enumerate(sorted_versions):
+            version_path = str(version.get("path") or "")
+            resolution = str(version.get("resolution") or "Unknown")
+            video_codec = str(version.get("video_codec") or "").upper()
+            bit_rate_bps = version.get("bit_rate") or 0
+            details: list[str] = [resolution]
+            if video_codec and video_codec != "UNKNOWN":
+                details.append(video_codec)
+            if isinstance(bit_rate_bps, (int, float)) and bit_rate_bps > 0:
+                details.append(f"{bit_rate_bps / 1_000_000:.1f} Mbps")
+            label = f"{' • '.join(details)} — {Path(version_path).name}"
+            self.version_selector.addItem(label, version_path)
+            if version_path == preferred_path:
+                selected_index = index
+
+        self.version_selector.setCurrentIndex(selected_index)
+        chosen_path = self.version_selector.itemData(selected_index)
+        if isinstance(chosen_path, str) and chosen_path:
+            self._current_movie_path = chosen_path
+        self.version_selector.setVisible(True)
+        self.version_selector.blockSignals(False)
+
+    @Slot(int)
+    def _on_version_selected(self, index: int) -> None:
+        """Switch the active movie version when the user selects another file."""
+        if index < 0 or not self._current_movie_name:
+            return
+        selected_path = self.version_selector.itemData(index)
+        if not isinstance(selected_path, str) or not selected_path:
+            return
+        if selected_path == self._current_movie_path:
+            return
+
+        previous_path = self._current_movie_path
+        self._current_movie_path = selected_path
+        movie_record: dict[str, Any] = self.controller.cached_library_data.get(
+            self._current_movie_name, {}
+        )
+        selected_version = next(
+            (
+                version
+                for version in (movie_record.get("versions") or [])
+                if isinstance(version, dict) and version.get("path") == selected_path
+            ),
+            None,
+        )
+        metadata_update: dict[str, Any] = {
+            "default_path": selected_path,
+            "path": selected_path,
+        }
+        if selected_version:
+            for field in (
+                "video_codec",
+                "resolution",
+                "bit_rate",
+                "audio_tracks",
+                "subtitle_tracks",
+            ):
+                if selected_version.get(field) is not None:
+                    metadata_update[field] = selected_version.get(field)
+
+        logger.info(
+            "MovieDetailView switched version for '%s' to '%s'",
+            self._current_movie_name,
+            selected_path,
+        )
+        self.controller.update_movie_metadata(
+            self._current_movie_name, previous_path, metadata_update
+        )
+        self._populate_badges(
+            movie_record,
+            movie_record.get("year"),
+            movie_record.get("file_runtime") or movie_record.get("runtime"),
+            movie_record.get("rating"),
+            movie_record.get("genre"),
+        )
+
     def _on_play_clicked(self) -> None:
         if self._current_movie_path:
             logger.info(
