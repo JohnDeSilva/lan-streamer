@@ -1,3 +1,9 @@
+## v0.72.1 (2026-12-06)
+
+### Fix
+
+- **scanner**: re-scan movie directory when existing data lacks local version
+
 ## v0.72.1rc0 (2026-12-06)
 
 ### Fix
