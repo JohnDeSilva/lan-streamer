@@ -1,3 +1,9 @@
+## v0.72.0rc0 (2026-12-06)
+
+### Feat
+
+- **movies**: support multi-version movies across roots with detail switcher
+
 ## v0.71.2 (2026-12-05)
 
 ### Fix
