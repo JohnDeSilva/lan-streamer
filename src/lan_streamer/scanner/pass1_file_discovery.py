@@ -591,21 +591,34 @@ def scan_movie_pass1(
         movie_directory,
     )
 
-    # Fast path: unchanged directory.
+    # Fast path: unchanged directory, but only if existing_movie_data already
+    # includes at least one file from this directory (otherwise a multi-root
+    # merge that previously dropped this root would stay missing).
     if not force_refresh and existing_movie_data is not None:
-        try:
-            current_mtime = movie_directory.stat().st_mtime
-        except OSError:
-            current_mtime = None
-        if current_mtime is not None and current_mtime > 0:
-            cached_mtime = db.get_directory_mtime(str(movie_directory.absolute()))
-            if cached_mtime is not None and current_mtime == cached_mtime:
-                logger.debug(
-                    "Movie '%s' is unchanged; reusing existing data.",
-                    movie_directory.name,
-                )
-                existing_movie_data["_changed"] = False
-                return existing_movie_data
+        dir_prefix = str(movie_directory.absolute()).rstrip("/") + "/"
+        has_local_version = any(
+            isinstance(v, dict)
+            and isinstance(v.get("path"), str)
+            and v["path"].startswith(dir_prefix)
+            for v in (existing_movie_data.get("versions") or [])
+        ) or (
+            isinstance(existing_movie_data.get("path"), str)
+            and existing_movie_data["path"].startswith(dir_prefix)
+        )
+        if has_local_version:
+            try:
+                current_mtime = movie_directory.stat().st_mtime
+            except OSError:
+                current_mtime = None
+            if current_mtime is not None and current_mtime > 0:
+                cached_mtime = db.get_directory_mtime(str(movie_directory.absolute()))
+                if cached_mtime is not None and current_mtime == cached_mtime:
+                    logger.debug(
+                        "Movie '%s' is unchanged; reusing existing data.",
+                        movie_directory.name,
+                    )
+                    existing_movie_data["_changed"] = False
+                    return existing_movie_data
 
     # Find video files.
     video_files = find_video_files(movie_directory)
