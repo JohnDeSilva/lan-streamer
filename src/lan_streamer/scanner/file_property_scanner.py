@@ -97,6 +97,37 @@ def _extract_video_runtime(file_path: str) -> int | None:
     return None
 
 
+def _select_primary_video_stream(
+    streams: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Select the primary video stream, ignoring embedded cover art."""
+    video_streams: list[dict[str, Any]] = []
+    for stream in streams:
+        if stream.get("codec_type") != "video":
+            continue
+        disposition: dict[str, Any] = stream.get("disposition") or {}
+        if disposition.get("attached_pic") == 1:
+            continue
+        video_streams.append(stream)
+
+    if not video_streams:
+        return None
+
+    default_streams: list[dict[str, Any]] = [
+        stream
+        for stream in video_streams
+        if (stream.get("disposition") or {}).get("default") == 1
+    ]
+    candidates: list[dict[str, Any]] = default_streams or video_streams
+
+    def _pixel_count(stream: dict[str, Any]) -> int:
+        width: int = int(stream.get("width") or 0)
+        height: int = int(stream.get("height") or 0)
+        return width * height
+
+    return max(candidates, key=_pixel_count)
+
+
 def get_detailed_file_info(file_path: str) -> dict[str, Any]:
     """
     Extracts exhaustive technical metadata from a video file using ffprobe.
@@ -179,8 +210,18 @@ def get_detailed_file_info(file_path: str) -> dict[str, Any]:
                 except ValueError, TypeError:
                     pass
 
+            primary_video_stream = _select_primary_video_stream(streams)
+            if primary_video_stream is not None:
+                width = primary_video_stream.get("width")
+                height = primary_video_stream.get("height")
+                if width and height:
+                    info["resolution"] = f"{width}x{height}"
+                info["video_codec"] = primary_video_stream.get("codec_name", "unknown")
+
             for stream in streams:
                 codec_type = stream.get("codec_type")
+                if codec_type not in ("audio", "subtitle"):
+                    continue
                 codec_name = stream.get("codec_name", "unknown")
                 tags = stream.get("tags", {})
                 language = tags.get("language", "und")
@@ -193,14 +234,7 @@ def get_detailed_file_info(file_path: str) -> dict[str, Any]:
                     "title": title,
                 }
 
-                if codec_type == "video":
-                    width = stream.get("width")
-                    height = stream.get("height")
-                    if width and height:
-                        info["resolution"] = f"{width}x{height}"
-                    if not info.get("video_codec"):
-                        info["video_codec"] = codec_name
-                elif codec_type == "audio":
+                if codec_type == "audio":
                     info["audio_tracks"].append(track_info)
                 elif codec_type == "subtitle":
                     info["subtitle_tracks"].append(track_info)
