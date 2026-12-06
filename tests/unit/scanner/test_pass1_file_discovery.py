@@ -1445,3 +1445,28 @@ class TestScanMoviePass1:
         assert result is existing_data  # same object identity
         assert result["_changed"] is False
         assert result["custom_field"] == "should survive"
+
+    def test_unchanged_mtime_not_skipped_when_existing_lacks_local_file(
+        self, tmp_path: Path
+    ) -> None:
+        """Unchanged mtime still scans when existing_movie_data only has another root's file."""
+        movie_dir = _create_movie_structure(tmp_path)
+        current_mtime = movie_dir.stat().st_mtime
+        other_root_file = "/other_root/Test Movie (2024)/Test Movie.1080p.mkv"
+        existing_data: dict[str, Any] = {
+            "path": other_root_file,
+            "name": "Test Movie (2024)",
+            "versions": [{"path": other_root_file}],
+        }
+
+        with (
+            patch("lan_streamer.db.get_directory_mtime", return_value=current_mtime),
+            patch("lan_streamer.db.save_directory_mtime"),
+        ):
+            result = scan_movie_pass1(movie_dir, existing_movie_data=existing_data)
+
+        assert result is not None
+        assert result["_changed"] is True
+        version_paths = {v.get("path") for v in result["versions"]}
+        assert str((movie_dir / "test_movie.mkv").absolute()) in version_paths
+        assert other_root_file in version_paths
