@@ -4355,8 +4355,16 @@ class Controller(QObject):
         movie_data = self.cached_library_data[movie_name]
         movie_data.update(metadata)
 
-        # Persistence
-        self._db.save_library(self.current_library_name, self.cached_library_data)
+        owning_library = movie_data.get("library_name") or self.current_library_name
+        if self._is_pure_remote_library(owning_library):
+            if owning_library in self._remote_library_memory_cache:
+                remote_entry = self._remote_library_memory_cache[owning_library].get(
+                    movie_name
+                )
+                if isinstance(remote_entry, dict):
+                    remote_entry.update(metadata)
+        elif owning_library and owning_library != "__combined__":
+            self._db.save_library(owning_library, self.cached_library_data)
         self._cache_series_metrics()
         self.library_loaded.emit()
 

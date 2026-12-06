@@ -1687,13 +1687,19 @@ def _movie_to_scanner_dict(movie: Movie) -> dict[str, Any]:
         "watched": movie.watched,
         "last_played_position": movie.resume_position_seconds,
         "last_played_at": movie.last_played_at,
-        "video_codec": versions[0].get("video_codec") if versions else None,
-        "resolution": versions[0].get("resolution") if versions else None,
+        "video_codec": next(
+            (v.get("video_codec") for v in versions if v.get("path") == movie.path),
+            versions[0].get("video_codec") if versions else None,
+        ),
+        "resolution": next(
+            (v.get("resolution") for v in versions if v.get("path") == movie.path),
+            versions[0].get("resolution") if versions else None,
+        ),
         "audio_tracks": [],
         "subtitle_tracks": [],
         "bit_rate": None,
         "versions": versions,
-        "default_path": movie.path or "",
+        "default_path": "",
     }
 
 
