@@ -97,6 +97,26 @@ def enqueue_watch_sync_events(
 
             if existing_row is not None:
                 if created_at < existing_row.created_at:
+                    if (
+                        watched is not None
+                        and event_name in ("complete", "unwatched")
+                        and existing_row.event == "stop"
+                        and existing_row.watched is None
+                    ):
+                        # An out-of-order position-only 'stop' arrived before this
+                        # explicit watched toggle; merge the watched flag and bump
+                        # created_at so an in-flight 'stop' drain cannot delete it.
+                        existing_row.media_type = media_type
+                        existing_row.local_path = local_path or existing_row.local_path
+                        existing_row.event = event_name
+                        existing_row.watched = watched
+                        existing_row.created_at = max(
+                            existing_row.created_at + 0.001, now
+                        )
+                        existing_row.attempts = 0
+                        existing_row.next_retry_at = 0.0
+                        existing_row.last_error = None
+                        enqueued_count += 1
                     continue
                 # Preserve an unsent explicit watched toggle if a position-only
                 # 'stop' checkpoint arrives without a watched flag.
