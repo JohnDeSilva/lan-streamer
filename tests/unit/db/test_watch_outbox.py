@@ -153,6 +153,60 @@ def test_outbox_stop_preserves_unsent_watched_flag(tmp_path: Path) -> None:
     assert due[0]["position_seconds"] == 42.0
 
 
+def test_outbox_out_of_order_complete_after_stop_preserves_watched(
+    tmp_path: Path,
+) -> None:
+    session_factory = _build_session_factory(tmp_path / "outbox_ooo_complete.db")
+    # Simulate 'stop' (position=0, watched=None) winning the executor race
+    # against 'complete' (watched=True, slightly earlier timestamp).
+    enqueue_watch_sync_events(
+        [
+            {
+                "agent_url": "http://example.invalid:8080",
+                "media_type": "episode",
+                "remote_path": "/tv/show/s01e02.mkv",
+                "event": "stop",
+                "watched": None,
+                "position_seconds": 0.0,
+                "created_at": 102.0,
+            },
+            {
+                "agent_url": "http://example.invalid:8080",
+                "media_type": "episode",
+                "remote_path": "/tv/show/s01e02.mkv",
+                "event": "complete",
+                "watched": True,
+                "created_at": 100.0,
+            },
+        ],
+        session_factory=session_factory,
+    )
+
+    due = get_due_watch_sync_events(
+        "http://example.invalid:8080",
+        now=9999999999.0,
+        session_factory=session_factory,
+    )
+    assert len(due) == 1
+    assert due[0]["event"] == "complete"
+    assert due[0]["watched"] is True
+    assert due[0]["position_seconds"] == 0.0
+
+    # If the 'stop' request was already in flight with expected_timestamps={id: 102.0},
+    # marking it succeeded must NOT delete the newly merged 'complete' row.
+    row_identifier = due[0]["id"]
+    deleted = mark_watch_sync_events_succeeded(
+        [row_identifier],
+        expected_timestamps={row_identifier: 102.0},
+        session_factory=session_factory,
+    )
+    assert deleted == 0
+    remaining = get_pending_watch_sync_snapshot(session_factory=session_factory)
+    assert len(remaining) == 1
+    assert remaining[0]["event"] == "complete"
+    assert remaining[0]["watched"] is True
+
+
 def test_outbox_midflight_supersede_prevents_deletion(tmp_path: Path) -> None:
     session_factory = _build_session_factory(tmp_path / "outbox_midflight.db")
     enqueue_watch_sync_events(
