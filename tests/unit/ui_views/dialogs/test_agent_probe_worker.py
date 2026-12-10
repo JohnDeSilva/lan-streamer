@@ -28,7 +28,7 @@ def test_probe_scan_agent_success_and_error() -> None:
             return_value=[{"name": "TV", "media_type": "tv", "root_path": "/tv"}],
         ),
     ):
-        result = probe_scan_agent("http://agent.local:8080")
+        result = probe_scan_agent("http://example.invalid:8080")
     assert result["health"] == {"status": "ok", "version": "1.0.0"}
     assert "TV" in result["libraries"]
 
@@ -42,7 +42,7 @@ def test_probe_scan_agent_success_and_error() -> None:
             side_effect=ScanAgentConnectionError("unreachable"),
         ),
     ):
-        failed = probe_scan_agent("http://agent.local:8080")
+        failed = probe_scan_agent("http://example.invalid:8080")
     assert failed == {"health": None, "libraries": {}}
 
 
@@ -76,7 +76,7 @@ def test_auto_detect_agent_mounts_skips_mapped_and_handles_errors(
         ) as mock_detect,
     ):
         detected = auto_detect_agent_mounts(
-            "http://agent.local:8080",
+            "http://example.invalid:8080",
             libraries,
             existing_mappings={"/remote/already": str(mapped_dir)},
         )
@@ -86,7 +86,7 @@ def test_auto_detect_agent_mounts_skips_mapped_and_handles_errors(
 
 
 def test_agent_probe_and_mount_workers_emit_signals() -> None:
-    probe_worker = AgentProbeWorker("http://agent.local:8080")
+    probe_worker = AgentProbeWorker("http://example.invalid:8080")
     probed: list[tuple[str, dict[str, Any]]] = []
     probe_worker.probe_finished.connect(lambda url, res: probed.append((url, res)))
     with patch(
@@ -95,11 +95,11 @@ def test_agent_probe_and_mount_workers_emit_signals() -> None:
     ):
         probe_worker.run()
     assert probed == [
-        ("http://agent.local:8080", {"health": {"status": "ok"}, "libraries": {}})
+        ("http://example.invalid:8080", {"health": {"status": "ok"}, "libraries": {}})
     ]
 
     mount_worker = AutoDetectMountsWorker(
-        "http://agent.local:8080",
+        "http://example.invalid:8080",
         [{"id": "tv", "root_path": "/remote/tv"}],
     )
     detected: list[tuple[str, dict[str, str]]] = []
@@ -111,4 +111,4 @@ def test_agent_probe_and_mount_workers_emit_signals() -> None:
         return_value={"/remote/tv": "/Volumes/TV"},
     ):
         mount_worker.run()
-    assert detected == [("http://agent.local:8080", {"/remote/tv": "/Volumes/TV"})]
+    assert detected == [("http://example.invalid:8080", {"/remote/tv": "/Volumes/TV"})]
