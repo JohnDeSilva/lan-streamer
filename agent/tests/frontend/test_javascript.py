@@ -169,9 +169,33 @@ var __result = JSON.stringify({ loaded: true });
 """
 
 
+_APP_MODULES = (
+    "ui_state.js",
+    "ui_dashboard.js",
+    "ui_browse.js",
+    "ui_modals_match.js",
+    "ui_player.js",
+    "ui_modals_tools.js",
+    "ui_settings.js",
+    "ui_database.js",
+    "app.js",
+)
+
+
+def _read_all_app_sources() -> str:
+    return "\n".join(_read_static(module_name) for module_name in _APP_MODULES)
+
+
 def _app_load_program() -> str:
-    app_source = _IMPORT_STRIP_RE.sub("", _read_static("app.js"))
-    return _APP_LOAD_PROGRAM.replace(_APP_SOURCE, app_source)
+    combined = _read_all_app_sources()
+    stripped = re.sub(
+        r"^import\s+[\s\S]*?\s+from\s+[\"'][^\"']+[\"'];?\n?",
+        "",
+        combined,
+        flags=re.MULTILINE,
+    )
+    stripped = _strip_exports(stripped)
+    return _APP_LOAD_PROGRAM.replace(_APP_SOURCE, stripped)
 
 
 def _eval_js(engine: MiniRacer, program: str, *, timeout: float = 3.0) -> object:
@@ -562,7 +586,7 @@ def test_logic_parse_scan_progress_step(engine: MiniRacer) -> None:
 
 
 def test_app_imports_logic_helpers() -> None:
-    app_source = _read_static("app.js")
+    app_source = _read_all_app_sources()
     logic_source = _read_static("logic.js")
 
     for helper in (

@@ -450,10 +450,27 @@ def test_html_rename_modal_controls() -> None:
 # ======================================================================
 
 
+_APP_MODULES = (
+    "ui_state.js",
+    "ui_dashboard.js",
+    "ui_browse.js",
+    "ui_modals_match.js",
+    "ui_player.js",
+    "ui_modals_tools.js",
+    "ui_settings.js",
+    "ui_database.js",
+    "app.js",
+)
+
+
+def _read_all_app_sources() -> str:
+    return "\n".join(_read_static_file(module_name) for module_name in _APP_MODULES)
+
+
 def test_all_app_get_element_by_id_references_exist_in_html() -> None:
-    """Verify that every getElementById call in app.js refers to an existing element."""
+    """Verify that every getElementById call in app modules refers to an existing element."""
     collector = _parse_html_elements()
-    app_source = _read_static_file("app.js")
+    app_source = _read_all_app_sources()
 
     referenced_identifiers = set(
         re.findall(r'getElementById\(["\']([^"\']+)["\']\)', app_source)
@@ -479,8 +496,8 @@ def test_all_app_get_element_by_id_references_exist_in_html() -> None:
 
 
 def test_all_interactive_buttons_wired_with_handlers() -> None:
-    """Verify that all major action buttons have click event handlers assigned in app.js."""
-    app_source = _read_static_file("app.js")
+    """Verify that all major action buttons have click event handlers assigned in app modules."""
+    app_source = _read_all_app_sources()
     expected_wired_buttons = [
         "btnQuickScan",
         "btnStartScan",
@@ -527,8 +544,8 @@ def test_all_interactive_buttons_wired_with_handlers() -> None:
 
 
 def test_forms_and_input_events_wired_in_app() -> None:
-    """Verify forms, search inputs, and dropdowns have event handlers in app.js."""
-    app_source = _read_static_file("app.js")
+    """Verify forms, search inputs, and dropdowns have event handlers in app modules."""
+    app_source = _read_all_app_sources()
 
     assert re.search(
         r'getElementById\(["\']configForm["\']\)\.onsubmit\s*=', app_source
@@ -673,9 +690,15 @@ const api = {
 
 
 def _load_app_in_v8(engine: MiniRacer, probe_code: str) -> dict[str, Any]:
-    """Execute app.js with the DOM harness and run probe_code, returning the parsed JSON result."""
-    app_source = _read_static_file("app.js")
-    stripped_app = re.sub(r"^import [^\n]+;?\n?", "", app_source, flags=re.MULTILINE)
+    """Execute app modules with the DOM harness and run probe_code, returning the parsed JSON result."""
+    app_source = _read_all_app_sources()
+    stripped_app = re.sub(
+        r"^import\s+[\s\S]*?\s+from\s+[\"'][^\"']+[\"'];?\n?",
+        "",
+        app_source,
+        flags=re.MULTILINE,
+    )
+    stripped_app = re.sub(r"^export\s+", "", stripped_app, flags=re.MULTILINE)
     logic_source = _read_static_file("logic.js")
     stripped_logic = re.sub(r"^export\s+", "", logic_source, flags=re.MULTILINE)
     program = (
@@ -983,7 +1006,7 @@ def test_v8_folder_browser_select_folder_button(engine: MiniRacer) -> None:
     result = _load_app_in_v8(
         engine,
         """
-        selectedBrowserDirectory = "/media/tv/series";
+        appState.selectedBrowserDirectory = "/media/tv/series";
         getOrCreateElement("btnSelectFolder").onclick();
 
         return {
@@ -1278,7 +1301,7 @@ def test_v8_series_detail_opens_page_and_back_returns_to_browse(
         engine.eval(
             """
             JSON.stringify({
-                currentTab: currentTab,
+                currentTab: appState.currentTab,
                 detailActive: getOrCreateElement("tab-media-detail").classList.contains("active"),
                 browseActive: getOrCreateElement("tab-browse").classList.contains("active"),
                 navBrowseActive: getOrCreateElement("nav-browse").classList.contains("active"),
@@ -1298,7 +1321,7 @@ def test_v8_series_detail_opens_page_and_back_returns_to_browse(
         engine.eval(
             """
             JSON.stringify({
-                currentTab: currentTab,
+                currentTab: appState.currentTab,
                 detailActive: getOrCreateElement("tab-media-detail").classList.contains("active"),
                 browseActive: getOrCreateElement("tab-browse").classList.contains("active")
             });
@@ -1406,12 +1429,12 @@ def test_v8_folder_browser_supports_multiple_root_paths(engine: MiniRacer) -> No
         };
 
         openModal("folderBrowserModal");
-        selectedBrowserDirectory = "/media/tv";
+        appState.selectedBrowserDirectory = "/media/tv";
         getOrCreateElement("btnAddFolder").onclick();
         const afterFirstAddOpen = getOrCreateElement("folderBrowserModal").classList.contains("open");
         const afterFirstDisplay = getOrCreateElement("selectedFolderDisplay").textContent;
 
-        selectedBrowserDirectory = "/archive/tv";
+        appState.selectedBrowserDirectory = "/archive/tv";
         getOrCreateElement("btnSelectFolder").onclick();
         const afterSelectOpen = getOrCreateElement("folderBrowserModal").classList.contains("open");
         const combinedValue = getOrCreateElement("libRootPath").value;
@@ -1449,7 +1472,7 @@ def test_v8_library_root_paths_list_select_and_delete(engine: MiniRacer) -> None
         const initialCount = getOrCreateElement("libRootPathsList").children.length;
         const removeDisabledBefore = getOrCreateElement("btnRemoveRootPath").disabled;
 
-        selectedLibraryRootPath = "/media/tv";
+        appState.selectedLibraryRootPath = "/media/tv";
         renderLibraryRootPathsList();
         const removeDisabledAfter = getOrCreateElement("btnRemoveRootPath").disabled;
 
@@ -1473,6 +1496,322 @@ def test_v8_library_root_paths_list_select_and_delete(engine: MiniRacer) -> None
     assert result["remainingCount"] == 1
 
 
+def test_html_database_tab_and_extra_modals_controls() -> None:
+    """Verify Database tab, Collections panel, Video Player, Subtitle, and MAL modals exist in HTML."""
+    collector = _parse_html_elements()
+
+    required_ids = [
+        # Collections panel
+        "collectionsPanel",
+        "newCollectionName",
+        "newCollectionOverview",
+        "btnCreateCollection",
+        "collectionsList",
+        # Database tab & edit modal
+        "tab-database",
+        "btnCleanupDatabase",
+        "dbTableSelect",
+        "dbRowSearch",
+        "btnDbRefresh",
+        "dbRowsBody",
+        "btnDbPrevPage",
+        "btnDbNextPage",
+        "dbSqlInput",
+        "btnDbRunQuery",
+        "dbEditModal",
+        "btnSaveDbRow",
+        # Extra modals
+        "subtitleSearchModal",
+        "subtitleSearchQuery",
+        "subtitleSearchLanguage",
+        "btnSubtitleSearch",
+        "malMatchModal",
+        "malMatchSearchQuery",
+        "btnMalMatchSearch",
+        "malMatchResults",
+        "videoPlayerModal",
+    ]
+    for element_id in required_ids:
+        assert element_id in collector.elements_by_identifier, (
+            f"Missing element '{element_id}' in index.html"
+        )
+
+
+def test_v8_movie_detail_opens_page_and_renders_actions(engine: MiniRacer) -> None:
+    """Verify showMovieDetail switches to media-detail and renders movie details."""
+    _load_app_in_v8(
+        engine,
+        """
+        api.getMovieDetail = async function(movieId) {
+            return {
+                id: movieId,
+                name: "Inception",
+                folder_name: "Inception (2010)",
+                year: 2010,
+                runtime_seconds: 8880,
+                watched: false,
+                tmdb_identifier: "27205",
+                overview: "Dream heist",
+                poster_path: "/poster.jpg",
+                custom_collections: []
+            };
+        };
+        api.getSubtitles = async function() { return []; };
+        api.listCollections = async function() { return { collections: [] }; };
+        globalThis.__moviePromise = showMovieDetail(42);
+        return { ok: true };
+        """,
+    )
+    result = json.loads(
+        engine.eval(
+            """
+            const detailHtml = getOrCreateElement("detailContent").innerHTML;
+            JSON.stringify({
+                currentTab: appState.currentTab,
+                detailTitle: getOrCreateElement("detailTitle").textContent,
+                detailHtml: detailHtml,
+                hasWatchBtn: detailHtml.includes("Mark Watched") || detailHtml.includes("Watched"),
+                hasPlayBtn: detailHtml.includes("btnPlayMovie"),
+                hasTmdbBtn: detailHtml.includes("btnOpenTmdbMatch"),
+                hasSubBtn: detailHtml.includes("btnOpenMovieSubtitles")
+            });
+            """
+        )
+    )
+    assert result["currentTab"] == "media-detail"
+    assert "Inception" in result["detailTitle"]
+    assert result["hasWatchBtn"] is True
+    assert result["hasPlayBtn"] is True
+    assert result["hasTmdbBtn"] is True
+    assert result["hasSubBtn"] is True
+
+
+def test_v8_collections_create_and_load(engine: MiniRacer) -> None:
+    """Verify creating a custom collection calls API and refreshes collectionsList."""
+    _load_app_in_v8(
+        engine,
+        """
+        globalThis.__createdPayloads = [];
+        api.createCollection = async function(payload) {
+            globalThis.__createdPayloads.push(payload);
+            return { id: 1, ...payload };
+        };
+        api.listCollections = async function() {
+            return {
+                collections: [
+                    { id: 1, name: "Sci-Fi Favorites", overview: "Best sci-fi", movie_names: [] }
+                ]
+            };
+        };
+        api.listMovies = async function() { return []; };
+
+        getOrCreateElement("collectionsList").querySelectorAll = () => [];
+        getOrCreateElement("newCollectionName").value = "Sci-Fi Favorites";
+        getOrCreateElement("newCollectionOverview").value = "Best sci-fi";
+        getOrCreateElement("btnCreateCollection").onclick();
+        return { ok: true };
+        """,
+    )
+    result = json.loads(
+        engine.eval(
+            """
+            JSON.stringify({
+                createdPayloads: globalThis.__createdPayloads,
+                nameCleared: getOrCreateElement("newCollectionName").value,
+                collectionsHtml: getOrCreateElement("collectionsList").innerHTML
+            });
+            """
+        )
+    )
+    assert result["createdPayloads"] == [
+        {"name": "Sci-Fi Favorites", "overview": "Best sci-fi"}
+    ]
+    assert result["nameCleared"] == ""
+    assert "Sci-Fi Favorites" in result["collectionsHtml"]
+
+
+def test_v8_database_tab_load_and_sql_query(engine: MiniRacer) -> None:
+    """Verify Database tab loads tables, runs SQL queries, and runs cleanup."""
+    _load_app_in_v8(
+        engine,
+        """
+        globalThis.__executedSql = [];
+        globalThis.__cleanupCalled = false;
+        api.getDatabaseTables = async function() {
+            return [{ name: "libraries", row_count: 2 }];
+        };
+        api.getDatabaseTableRows = async function() {
+            return {
+                columns: [{ name: "id", type: "INTEGER" }, { name: "name", type: "TEXT" }],
+                primary_key: ["id"],
+                rows: [{ id: 1, name: "Movies" }],
+                total: 1
+            };
+        };
+        api.executeDatabaseQuery = async function(sql) {
+            globalThis.__executedSql.push(sql);
+            return {
+                columns: ["count"],
+                rows: [{ count: 2 }],
+                row_count: 1
+            };
+        };
+        api.cleanupDatabase = async function() {
+            globalThis.__cleanupCalled = true;
+            return {
+                deleted_libraries: 0,
+                deleted_series: 1,
+                deleted_movies: 0,
+                deleted_media_files: 1,
+                deleted_subtitles: 0
+            };
+        };
+
+        globalThis.confirm = () => true;
+        loadDatabaseTab();
+        getOrCreateElement("dbSqlInput").value = "SELECT count(*) AS count FROM libraries;";
+        getOrCreateElement("btnDbRunQuery").onclick();
+        getOrCreateElement("btnCleanupDatabase").onclick();
+        return { ok: true };
+        """,
+    )
+    result = json.loads(
+        engine.eval(
+            """
+            JSON.stringify({
+                selectedTable: getOrCreateElement("dbTableSelect").value,
+                rowsHtml: getOrCreateElement("dbRowsBody").innerHTML,
+                executedSql: globalThis.__executedSql,
+                cleanupCalled: globalThis.__cleanupCalled
+            });
+            """
+        )
+    )
+    assert result["selectedTable"] == "libraries"
+    assert "Movies" in result["rowsHtml"]
+    assert result["executedSql"] == ["SELECT count(*) AS count FROM libraries;"]
+    assert result["cleanupCalled"] is True
+
+
+def test_v8_tmdb_subtitle_and_rename_modals(engine: MiniRacer) -> None:
+    """Verify TMDB match, Subtitle search, and Rename preview modals wire and execute API calls."""
+    _load_app_in_v8(
+        engine,
+        """
+        globalThis.__modalCalls = [];
+        const origCreate = document.createElement;
+        document.createElement = function(tag) {
+            const el = origCreate(tag);
+            if (!el.querySelector) {
+                el.querySelector = () => ({ onclick: null, textContent: "", disabled: false });
+            }
+            if (!el.querySelectorAll) {
+                el.querySelectorAll = () => [];
+            }
+            return el;
+        };
+        api.searchMetadata = async function(type, query) {
+            globalThis.__modalCalls.push(["tmdb", type, query]);
+            return { matches: [{ id: 100, name: "Matched Show", first_air_date: "2020-01-01" }] };
+        };
+        api.searchSubtitles = async function(mediaType, mediaId, language) {
+            globalThis.__modalCalls.push(["subs", mediaType, mediaId, language]);
+            return [{ file_id: 55, file_name: "show.en.srt", language: "en", download_count: 10 }];
+        };
+        api.previewRename = async function(params) {
+            globalThis.__modalCalls.push(["rename", params.media_type, params.media_id]);
+            return [{ old_path: "/a.mkv", new_path: "/b.mkv", status: "ready" }];
+        };
+
+        openTmdbMatchModal("series", 10, "Test Show");
+        getOrCreateElement("btnTmdbSearch").onclick();
+
+        openSubtitleSearchModal("episode", 20, "Test Episode");
+        getOrCreateElement("subtitleSearchLanguage").value = "en";
+        getOrCreateElement("btnSubtitleSearch").onclick();
+
+        openRenameModal("series", 10);
+        return { ok: true };
+        """,
+    )
+    result = json.loads(
+        engine.eval(
+            """
+            JSON.stringify({
+                calls: globalThis.__modalCalls,
+                tmdbOpen: getOrCreateElement("tmdbMatchModal").classList.contains("open"),
+                subsOpen: getOrCreateElement("subtitleSearchModal").classList.contains("open"),
+                renameOpen: getOrCreateElement("renameModal").classList.contains("open"),
+                tmdbHtml: getOrCreateElement("tmdbSearchResultsBody").children.map(r => r.innerHTML).join(""),
+                subsHtml: getOrCreateElement("subtitleSearchResultsBody").children.map(r => r.innerHTML).join(""),
+                renameHtml: getOrCreateElement("renameTableBody").children.map(r => r.innerHTML).join("")
+            });
+            """
+        )
+    )
+    assert ["tmdb", "Test Show", "series"] in result["calls"]
+    assert ["subs", "episode", 20, {"language": "en"}] in result["calls"]
+    assert ["rename", "series", 10] in result["calls"]
+    assert result["tmdbOpen"] is True
+    assert result["subsOpen"] is True
+    assert result["renameOpen"] is True
+    assert "Matched Show" in result["tmdbHtml"]
+    assert "<td>en</td>" in result["subsHtml"]
+    assert "/b.mkv" in result["renameHtml"]
+
+
+def test_v8_config_load_save_and_clear_secrets(engine: MiniRacer) -> None:
+    """Verify Configuration tab loads settings, saves updates, and clears Jellyfin/MAL secrets."""
+    _load_app_in_v8(
+        engine,
+        """
+        globalThis.__savedConfigs = [];
+        api.getConfig = async function() {
+            return {
+                host: "0.0.0.0",
+                port: 8765,
+                tmdb_api_key: "tmdb-123",
+                jellyfin_url: "http://jf.local",
+                has_jellyfin_api_key: true,
+                has_mal_client_secret: true,
+                mal_authenticated: true
+            };
+        };
+        api.updateConfig = async function(payload) {
+            globalThis.__savedConfigs.push(payload);
+            return { status: "ok", ...payload };
+        };
+        api.disconnectMal = async function() {
+            return { authenticated: false };
+        };
+
+        loadConfig();
+        return { ok: true };
+        """,
+    )
+    engine.eval(
+        """
+        clearJellyfinApiKey();
+        disconnectMalAccount();
+        getOrCreateElement("configForm").onsubmit({ preventDefault: () => {} });
+        """
+    )
+    result = json.loads(
+        engine.eval(
+            """
+            JSON.stringify({
+                tmdbKeyLoaded: getOrCreateElement("cfgTmdbApiKey").value,
+                savedCount: globalThis.__savedConfigs.length,
+                savedTmdbKey: globalThis.__savedConfigs[globalThis.__savedConfigs.length - 1].tmdb_api_key
+            });
+            """
+        )
+    )
+    assert result["tmdbKeyLoaded"] == "tmdb-123"
+    assert result["savedCount"] >= 2
+    assert result["savedTmdbKey"] == "tmdb-123"
+
+
 def test_v8_folder_browser_multi_checkbox_selection(engine: MiniRacer) -> None:
     """Verify multiple folders checked in folder browser are all appended at once."""
     result = _load_app_in_v8(
@@ -1485,7 +1824,7 @@ def test_v8_folder_browser_multi_checkbox_selection(engine: MiniRacer) -> None:
 
         return {
             libRootPath: getOrCreateElement("libRootPath").value,
-            libraryRootPaths: [...libraryRootPaths],
+            libraryRootPaths: [...appState.libraryRootPaths],
             listCount: getOrCreateElement("libRootPathsList").children.length,
             browserListCount: getOrCreateElement("browserAddedPathsList").children.length
         };
