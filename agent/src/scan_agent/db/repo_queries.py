@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 
+from lan_streamer.core.media_rules import is_episode_unaired
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import joinedload, selectinload
 
@@ -41,11 +41,13 @@ logger = logging.getLogger(__name__)
 
 def _is_episode_unaired(episode: Episode, today_iso: str | None = None) -> bool:
     """Return True when an episode has a future air date or is an undated placeholder."""
-    air_date = (episode.air_date or "").strip()
-    if not air_date:
-        return bool(episode.is_missing or not episode.path)
-    comparison_date = today_iso or datetime.now(tz=UTC).date().isoformat()
-    return air_date[:10] > comparison_date
+    return is_episode_unaired(
+        episode.air_date,
+        has_media_files=bool(episode.media_files),
+        has_path=bool(episode.path),
+        is_missing=bool(episode.is_missing),
+        today_iso=today_iso,
+    )
 
 
 def _matches_series_watch_status(series: Series, watch_status: str) -> bool:

@@ -7,6 +7,27 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from lan_streamer.core.media_rules import (
+    merge_season_episodes as _merge_season_episodes,
+)
+
+__all__ = [
+    "_apply_episode_fields",
+    "_apply_movie_fields",
+    "_apply_series_fields",
+    "_consolidate_series_items_by_tmdb",
+    "_merge_season_episodes",
+    "_movie_has_media_files",
+    "_series_has_episode_files",
+    "_upsert_episodes",
+    "_upsert_movies",
+    "_upsert_seasons",
+    "_upsert_series",
+    "get_library",
+    "get_or_create_library",
+    "upsert_library",
+    "upsert_series_scan",
+]
 from sqlalchemy import delete, select
 
 from scan_agent.db.models import Episode, Library, MediaFile, Movie, Season, Series
@@ -233,78 +254,7 @@ def _upsert_episodes(
     return len(episodes_data), media_file_count
 
 
-def _merge_season_episodes(
-    existing_episodes: list[dict[str, Any]],
-    incoming_episodes: list[dict[str, Any]],
-    preserve_watched: bool = False,
-) -> list[dict[str, Any]]:
-    """Merge episodes from multiple representations of the same season number."""
-    merged_episodes: list[dict[str, Any]] = []
-    episodes_by_number: dict[int, dict[str, Any]] = {}
-    episodes_by_path: dict[str, dict[str, Any]] = {}
-
-    def _add_or_merge(episode_item: dict[str, Any]) -> None:
-        item_copy = dict(episode_item)
-        number = item_copy.get("episode_number") or item_copy.get("tmdb_number")
-        path = item_copy.get("path")
-        target: dict[str, Any] | None = None
-
-        if number is not None and number > 0 and number in episodes_by_number:
-            target = episodes_by_number[number]
-        elif path and path in episodes_by_path:
-            target = episodes_by_path[path]
-
-        if target is not None:
-            target_last_played = target.get("last_played_at") or 0
-            incoming_last_played = item_copy.get("last_played_at") or 0
-            for key, val in item_copy.items():
-                if val is None:
-                    continue
-                if preserve_watched and key == "watched":
-                    if val or incoming_last_played > target_last_played:
-                        target["watched"] = val
-                elif preserve_watched and key in (
-                    "last_played_at",
-                    "last_played_position",
-                ):
-                    if (
-                        target.get(key) is None
-                        or incoming_last_played >= target_last_played
-                    ):
-                        target[key] = val
-                elif target.get(key) is None or key in (
-                    "watched",
-                    "last_played_at",
-                    "last_played_position",
-                ):
-                    target[key] = val
-            existing_versions = target.get("versions") or []
-            incoming_versions = item_copy.get("versions") or []
-            existing_vpaths = {
-                v.get("path") for v in existing_versions if v.get("path")
-            }
-            for v in incoming_versions:
-                if v.get("path") and v["path"] not in existing_vpaths:
-                    existing_versions.append(v)
-                    existing_vpaths.add(v["path"])
-            if existing_versions:
-                target["versions"] = existing_versions
-        else:
-            merged_episodes.append(item_copy)
-            if number is not None and number > 0:
-                episodes_by_number[number] = item_copy
-            if path:
-                episodes_by_path[path] = item_copy
-            for version in item_copy.get("versions") or []:
-                if version.get("path"):
-                    episodes_by_path[version["path"]] = item_copy
-
-    for single_episode in existing_episodes:
-        _add_or_merge(single_episode)
-    for single_episode in incoming_episodes:
-        _add_or_merge(single_episode)
-
-    return merged_episodes
+# _merge_season_episodes imported from lan_streamer.core.media_rules
 
 
 def _upsert_seasons(

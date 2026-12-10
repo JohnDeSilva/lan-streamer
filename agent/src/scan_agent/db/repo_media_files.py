@@ -3,10 +3,31 @@
 from __future__ import annotations
 
 import logging
-import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from lan_streamer.core.media_rules import (
+    derive_season_number as _derive_season_number,
+)
+from lan_streamer.core.media_rules import (
+    media_file_values_to_version,
+)
+from lan_streamer.core.media_rules import (
+    season_name_from_number as _season_name_from_number,
+)
+from lan_streamer.core.media_rules import (
+    version_to_media_file_values as _version_to_media_file,
+)
+
+__all__ = [
+    "_deactivate_missing_media_files",
+    "_derive_season_number",
+    "_media_file_to_version",
+    "_season_name_from_number",
+    "_sync_media_files",
+    "_version_to_media_file",
+    "record_missing_files",
+]
 from sqlalchemy import select
 
 from scan_agent.db.models import Episode, MediaFile, Movie, Season, Series
@@ -16,51 +37,17 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_SEASON_NUMBER_RE = re.compile(r"(\d+)")
-
-
-def _derive_season_number(season_name: str) -> int:
-    """Derive a numeric season index from a season folder name.
-
-    ``"Specials"`` maps to 0; otherwise the first integer found in the name
-    is used, falling back to 1.
-    """
-    if season_name.lower() == "specials":
-        return 0
-    match = _SEASON_NUMBER_RE.search(season_name)
-    return int(match.group(1)) if match else 1
-
-
-def _season_name_from_number(season_number: int) -> str:
-    """Return the conventional season name for a numeric index."""
-    return "Specials" if season_number == 0 else f"Season {season_number}"
-
-
-def _version_to_media_file(version: dict[str, Any]) -> dict[str, Any]:
-    """Map a scanner version dict onto :class:`MediaFile` column values."""
-    return {
-        "path": version.get("path"),
-        "size_bytes": version.get("size_bytes"),
-        "duration_seconds": version.get("runtime"),
-        "codec": version.get("video_codec"),
-        "resolution": version.get("resolution"),
-        "container": version.get("video_type"),
-    }
-
 
 def _media_file_to_version(media_file: MediaFile) -> dict[str, Any]:
     """Map a :class:`MediaFile` row back onto a scanner version dict."""
-    return {
-        "path": media_file.path,
-        "size_bytes": media_file.size_bytes,
-        "video_type": media_file.container,
-        "video_codec": media_file.codec,
-        "resolution": media_file.resolution,
-        "bit_rate": None,
-        "audio_tracks": [],
-        "subtitle_tracks": [],
-        "runtime": media_file.duration_seconds,
-    }
+    return media_file_values_to_version(
+        path=media_file.path,
+        size_bytes=media_file.size_bytes,
+        container=media_file.container,
+        codec=media_file.codec,
+        resolution=media_file.resolution,
+        duration_seconds=media_file.duration_seconds,
+    )
 
 
 def _sync_media_files(
