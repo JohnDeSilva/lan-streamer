@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
+from lan_streamer.core.metadata_map import map_tmdb_role
 from lan_streamer.db.connection import get_session
 from lan_streamer.db.models import Movie, Series
 from lan_streamer.db.models_cast import MediaCast
@@ -42,16 +43,7 @@ def _lookup_movie_id(tmdb_identifier: str) -> str | None:
 
 def _map_tmdb_role(job: str, department: str) -> str:
     """Map TMDB job/department to our role field."""
-    if department == "Acting":
-        return "actor"
-    job_lower = job.lower()
-    if job_lower == "director":
-        return "director"
-    if job_lower in ("writer", "screenplay", "story"):
-        return "writer"
-    if job_lower in ("producer", "executive producer", "co-producer"):
-        return "producer"
-    return job_lower
+    return map_tmdb_role(job, department)
 
 
 def _fetch_and_store_credits_for_media(

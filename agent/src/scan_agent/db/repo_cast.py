@@ -5,22 +5,13 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING, Any
 
+from lan_streamer.core.metadata_map import extract_tmdb_credits_entries
 from sqlalchemy import delete, select
 
 from scan_agent.db.models import MediaCast, Movie, Person, Series
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
-
-_CAST_JOB_TO_ROLE: dict[str, str] = {
-    "Director": "director",
-    "Writer": "writer",
-    "Screenplay": "writer",
-    "Story": "writer",
-    "Producer": "producer",
-    "Executive Producer": "producer",
-    "Creator": "creator",
-}
 
 
 def get_or_create_person(
@@ -75,31 +66,9 @@ def sync_media_cast_from_tmdb_credits(
     else:
         return 0
 
-    raw_entries: list[tuple[dict[str, Any], str, str | None, str | None, int]] = []
-    for index, member in enumerate((credits_data.get("cast") or [])[:max_cast]):
-        if isinstance(member, dict) and member.get("name"):
-            raw_entries.append(
-                (
-                    member,
-                    "actor",
-                    member.get("character"),
-                    None,
-                    member.get("order", index),
-                )
-            )
-
-    crew_index = 0
-    for member in credits_data.get("crew") or []:
-        if crew_index >= max_crew:
-            break
-        if not isinstance(member, dict) or not member.get("name"):
-            continue
-        job = str(member.get("job") or "")
-        role = _CAST_JOB_TO_ROLE.get(job)
-        if role is None:
-            continue
-        raw_entries.append((member, role, None, job, crew_index))
-        crew_index += 1
+    raw_entries = extract_tmdb_credits_entries(
+        credits_data, max_cast=max_cast, max_crew=max_crew
+    )
 
     seen_keys: set[tuple[int, str, str]] = set()
     stored_count = 0
