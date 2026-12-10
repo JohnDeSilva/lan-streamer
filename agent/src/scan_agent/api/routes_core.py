@@ -166,10 +166,13 @@ def _normalize_source_roots(entry: dict[str, Any]) -> None:
         entry["root_path"] = cleaned_roots[0]
 
 
-def _list_sources(
+@sources_router.get("/sources")
+@libraries_router.get("/libraries")
+def list_sources(
     request: Request,
-    session: Session,
+    session: Session = Depends(get_database_session),
 ) -> list[dict[str, Any]]:
+    """Return configured media sources augmented with database item counts."""
     config = request.app.state.agent_config
     counts_by_name = count_items_per_library(session)
     result: list[dict[str, Any]] = []
@@ -185,29 +188,14 @@ def _list_sources(
     return result
 
 
-@sources_router.get("/sources")
-def list_sources(
-    request: Request,
-    session: Session = Depends(get_database_session),
-) -> list[dict[str, Any]]:
-    """Return configured media sources augmented with database item counts."""
-    return _list_sources(request, session)
-
-
-@libraries_router.get("/libraries")
-def list_libraries(
-    request: Request,
-    session: Session = Depends(get_database_session),
-) -> list[dict[str, Any]]:
-    """Return configured libraries augmented with database item counts (legacy alias)."""
-    return _list_sources(request, session)
-
-
-def _create_source(
+@sources_router.post("/sources", status_code=status.HTTP_201_CREATED)
+@libraries_router.post("/libraries", status_code=status.HTTP_201_CREATED)
+def create_source(
     request: Request,
     source: LibraryWrite,
-    session: Session,
+    session: Session = Depends(get_database_session),
 ) -> dict[str, Any]:
+    """Create or replace a media source definition in the agent config."""
     config = request.app.state.agent_config
     identifier = _slugify_library_identifier(source.name)
     config.sources[identifier] = {
@@ -229,32 +217,15 @@ def _create_source(
     return entry
 
 
-@sources_router.post("/sources", status_code=status.HTTP_201_CREATED)
-def create_source(
-    request: Request,
-    source: LibraryWrite,
-    session: Session = Depends(get_database_session),
-) -> dict[str, Any]:
-    """Create or replace a media source definition in the agent config."""
-    return _create_source(request, source, session)
-
-
-@libraries_router.post("/libraries", status_code=status.HTTP_201_CREATED)
-def create_library(
-    request: Request,
-    library: LibraryWrite,
-    session: Session = Depends(get_database_session),
-) -> dict[str, Any]:
-    """Create or replace a library definition in the agent config (legacy alias)."""
-    return _create_source(request, library, session)
-
-
-def _update_source(
+@sources_router.patch("/sources/{identifier}")
+@libraries_router.patch("/libraries/{identifier}")
+def update_source(
     request: Request,
     identifier: str,
     patch: LibraryPatch,
-    session: Session,
+    session: Session = Depends(get_database_session),
 ) -> dict[str, Any]:
+    """Partially update a media source definition."""
     config = request.app.state.agent_config
     if identifier not in config.sources:
         raise HTTPException(status_code=404, detail="Unknown source identifier")
@@ -290,33 +261,16 @@ def _update_source(
     return entry
 
 
-@sources_router.patch("/sources/{source_identifier}")
-def update_source(
-    request: Request,
-    source_identifier: str,
-    patch: LibraryPatch,
-    session: Session = Depends(get_database_session),
-) -> dict[str, Any]:
-    """Partially update a media source definition."""
-    return _update_source(request, source_identifier, patch, session)
-
-
-@libraries_router.patch("/libraries/{library_identifier}")
-def update_library(
-    request: Request,
-    library_identifier: str,
-    patch: LibraryPatch,
-    session: Session = Depends(get_database_session),
-) -> dict[str, Any]:
-    """Partially update a library definition (legacy alias)."""
-    return _update_source(request, library_identifier, patch, session)
-
-
-def _delete_source(
+@sources_router.delete("/sources/{identifier}", status_code=status.HTTP_204_NO_CONTENT)
+@libraries_router.delete(
+    "/libraries/{identifier}", status_code=status.HTTP_204_NO_CONTENT
+)
+def delete_source(
     request: Request,
     identifier: str,
-    session: Session,
+    session: Session = Depends(get_database_session),
 ) -> None:
+    """Remove a media source definition from the agent config and database."""
     config = request.app.state.agent_config
     if identifier not in config.sources:
         raise HTTPException(status_code=404, detail="Unknown source identifier")
@@ -327,35 +281,14 @@ def _delete_source(
     logger.info("API removed media source '%s' (%s)", deleted.get("name"), identifier)
 
 
-@sources_router.delete(
-    "/sources/{source_identifier}", status_code=status.HTTP_204_NO_CONTENT
-)
-def delete_source(
-    request: Request,
-    source_identifier: str,
-    session: Session = Depends(get_database_session),
-) -> None:
-    """Remove a media source definition from the agent config and database."""
-    _delete_source(request, source_identifier, session)
-
-
-@libraries_router.delete(
-    "/libraries/{library_identifier}", status_code=status.HTTP_204_NO_CONTENT
-)
-def delete_library(
-    request: Request,
-    library_identifier: str,
-    session: Session = Depends(get_database_session),
-) -> None:
-    """Remove a library definition from the agent config and database (legacy alias)."""
-    _delete_source(request, library_identifier, session)
-
-
-def _export_source_items(
+@sources_router.get("/sources/{identifier}/items")
+@libraries_router.get("/libraries/{identifier}/items")
+def export_source_items(
     request: Request,
     identifier: str,
-    session: Session,
+    session: Session = Depends(get_database_session),
 ) -> dict[str, Any]:
+    """Return full scanner-shaped source items dict for desktop sync."""
     agent_config = request.app.state.agent_config
     source_name = identifier
     if identifier in agent_config.sources:
@@ -392,23 +325,3 @@ def _export_source_items(
         client_address,
     )
     return items
-
-
-@sources_router.get("/sources/{source_identifier}/items")
-def export_source_items(
-    request: Request,
-    source_identifier: str,
-    session: Session = Depends(get_database_session),
-) -> dict[str, Any]:
-    """Return full scanner-shaped source items dict for desktop sync."""
-    return _export_source_items(request, source_identifier, session)
-
-
-@libraries_router.get("/libraries/{library_identifier}/items")
-def export_library_items(
-    request: Request,
-    library_identifier: str,
-    session: Session = Depends(get_database_session),
-) -> dict[str, Any]:
-    """Return full scanner-shaped library items dict for desktop sync (legacy alias)."""
-    return _export_source_items(request, library_identifier, session)
