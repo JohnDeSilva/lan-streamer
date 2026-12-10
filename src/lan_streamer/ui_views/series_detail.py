@@ -29,6 +29,7 @@ from lan_streamer import db
 from lan_streamer.db.connection import get_session
 from lan_streamer.db.models import Series
 from lan_streamer.system.config import config
+from lan_streamer.ui_views.cast_grid_helper import build_cast_card, clear_layout_widgets
 from lan_streamer.ui_views.proxy import QPixmap
 
 if TYPE_CHECKING:
@@ -352,74 +353,22 @@ class SeriesDetailView(QWidget):
 
     def _display_cast_section(self, cast_entries: list[dict[str, Any]]) -> None:
         """Populate the cast grid for the current series."""
-        # Clear existing cast cards
-        while self._cast_grid.count():
-            item = self._cast_grid.takeAt(0)
-            if item is not None:
-                widget = item.widget()
-                if widget is not None:
-                    widget.deleteLater()
-
+        clear_layout_widgets(self._cast_grid)
         if not cast_entries:
             return
 
         for cast_entry in cast_entries:
-            person_database_identifier = cast_entry["person_id"]
-            person_name = cast_entry["name"]
-            profile_path = cast_entry["profile_path"]
-            character = cast_entry["character"]
-
-            card = QFrame()
-            card.setFrameShape(QFrame.Shape.StyledPanel)
-            card.setFixedSize(100, 150)
-            card.setStyleSheet(
-                "background-color: #16213e; border-radius: 8px; padding: 6px;"
+            card = build_cast_card(
+                cast_entry,
+                card_size=(100, 150),
+                photo_size=60,
+                card_style="background-color: #16213e; border-radius: 8px; padding: 6px;",
+                photo_style="background-color: #0f3460; border-radius: 4px;",
+                name_style="color: #e0e0e0; font-weight: bold; font-size: 10px;",
+                subtitle_style="color: #aaa; font-size: 9px;",
+                include_role_fallback=False,
+                click_handler_factory=self._make_person_click_handler,
             )
-
-            card_layout = QVBoxLayout(card)
-            card_layout.setSpacing(4)
-            card_layout.setContentsMargins(4, 4, 4, 4)
-
-            photo = QLabel()
-            photo.setFixedSize(60, 60)
-            photo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            if profile_path and Path(profile_path).is_file():
-                pixmap = QPixmap(profile_path)
-                if not pixmap.isNull():
-                    scaled_pixmap = pixmap.scaled(
-                        60,
-                        60,
-                        Qt.AspectRatioMode.KeepAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation,
-                    )
-                    photo.setPixmap(scaled_pixmap)
-                else:
-                    photo.setText("🎭")
-            else:
-                photo.setText("🎭")
-            photo.setStyleSheet("background-color: #0f3460; border-radius: 4px;")
-            card_layout.addWidget(photo, 0, Qt.AlignmentFlag.AlignCenter)
-
-            name_label = QLabel(person_name or "Unknown")
-            name_label.setWordWrap(True)
-            name_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            name_label.setStyleSheet(
-                "color: #e0e0e0; font-weight: bold; font-size: 10px;"
-            )
-            card_layout.addWidget(name_label)
-
-            if character:
-                character_label = QLabel(character)
-                character_label.setWordWrap(True)
-                character_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                character_label.setStyleSheet("color: #aaa; font-size: 9px;")
-                card_layout.addWidget(character_label)
-
-            if person_database_identifier:
-                card.mousePressEvent = self._make_person_click_handler(
-                    person_database_identifier
-                )
-                card.setCursor(Qt.CursorShape.PointingHandCursor)
             self._cast_grid.addWidget(card)
 
     @Slot()
