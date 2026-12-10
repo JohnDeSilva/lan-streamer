@@ -6,6 +6,12 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from lan_streamer.core.metadata_map import (
+    extract_tmdb_movie_enrichment as _movie_enrichment,
+)
+from lan_streamer.core.metadata_map import (
+    extract_tmdb_series_enrichment as _series_enrichment,
+)
 
 from scan_agent.api.deps import get_database_session, get_progress_broker
 from scan_agent.api.schemas import ManualMetadataMappingRequest, MetadataMatch
@@ -36,46 +42,7 @@ def _get_tmdb_client() -> Any:
     return routes_services._tmdb_client()
 
 
-def _series_enrichment(tmdb_item: dict[str, Any]) -> dict[str, Any]:
-    """Extract display fields from a TMDB series payload."""
-    first_air = tmdb_item.get("first_air_date") or ""
-    last_air = tmdb_item.get("last_air_date") or ""
-    year = None
-    if first_air:
-        try:
-            year = int(first_air[:4])
-        except ValueError:
-            year = None
-    return {
-        "name": tmdb_item.get("name"),
-        "overview": tmdb_item.get("overview"),
-        "poster_path": tmdb_item.get("poster_path"),
-        "backdrop_path": tmdb_item.get("backdrop_path"),
-        "year": year,
-        "status": tmdb_item.get("status"),
-        "air_date_first": first_air or None,
-        "air_date_last": last_air or None,
-    }
-
-
-def _movie_enrichment(tmdb_item: dict[str, Any]) -> dict[str, Any]:
-    """Extract display fields from a TMDB movie payload."""
-    release = tmdb_item.get("release_date") or ""
-    year = None
-    if release:
-        try:
-            year = int(release[:4])
-        except ValueError:
-            year = None
-    runtime = tmdb_item.get("runtime")
-    return {
-        "name": tmdb_item.get("title"),
-        "overview": tmdb_item.get("overview"),
-        "poster_path": tmdb_item.get("poster_path"),
-        "backdrop_path": tmdb_item.get("backdrop_path"),
-        "year": year,
-        "runtime_seconds": int(runtime) * 60 if runtime else None,
-    }
+# _series_enrichment and _movie_enrichment imported from lan_streamer.core.metadata_map
 
 
 def _sync_matched_media_cast(
