@@ -1,3 +1,21 @@
+## v0.72.3 (2026-12-10)
+
+### Fix
+
+- **outbox**: preserve out-of-order watched toggle after stop checkpoint
+- **scanner**: select primary video stream for ffprobe resolution and codec
+
+### Refactor
+
+- **core**: extract shared metadata_map for TMDB enrichment and cast roles
+- **core**: extract shared media_rules for season, version, and air-date logic
+- **ui-views**: extract shared cast card grid helper
+- **ui-settings**: split SettingsDialog into tab mixins
+- **ui-controller**: split Controller into domain mixins
+- **agent-ui**: split app.js into ES modules and expand UI tests
+- **agent-api**: split service routes and deduplicate core route aliases
+- **agent-db**: split repository monolith into domain modules
+
 ## v0.72.3rc0-1 (2026-12-10)
 
 ## v0.72.3rc0 (2026-12-10)
