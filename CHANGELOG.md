@@ -1,3 +1,9 @@
+## v0.72.4rc0 (2026-12-13)
+
+### Fix
+
+- **sync**: prevent watch-state reversion from timestamp truncation and hybrid sync races
+
 ## v0.72.3 (2026-12-10)
 
 ### Fix
