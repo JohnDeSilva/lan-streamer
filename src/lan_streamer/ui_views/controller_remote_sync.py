@@ -291,8 +291,11 @@ class ControllerRemoteSyncMixin(_Base):
                     self.status_changed.emit(success_message)
                 if emit_signal:
                     self._reload_current_tab_data()
+                is_pure_remote = self._is_pure_remote_library(library_name)
                 self._finalize_remote_sync_in_background(
-                    library_name, False, emit_scan_completed
+                    library_name,
+                    bool(emit_signal and not is_pure_remote),
+                    emit_scan_completed,
                 )
             else:
                 error_message = result.get("error") or "Unknown error"

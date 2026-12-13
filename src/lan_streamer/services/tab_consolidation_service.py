@@ -87,7 +87,11 @@ def _merge_movie_records(
 
     existing_last_played = primary_movie.get("last_played_at") or 0
     incoming_last_played = incoming_movie.get("last_played_at") or 0
-    if incoming_last_played > existing_last_played:
+    same_truncated_second = int(existing_last_played) == int(incoming_last_played) and (
+        float(existing_last_played).is_integer()
+        or float(incoming_last_played).is_integer()
+    )
+    if not same_truncated_second and incoming_last_played > existing_last_played:
         if incoming_movie.get("watched") is not None:
             merged_movie["watched"] = bool(incoming_movie.get("watched"))
         merged_movie["last_played_at"] = incoming_movie.get("last_played_at")
@@ -95,11 +99,15 @@ def _merge_movie_records(
             merged_movie["last_played_position"] = incoming_movie.get(
                 "last_played_position"
             )
-    elif existing_last_played > incoming_last_played:
+    elif not same_truncated_second and existing_last_played > incoming_last_played:
         pass
     else:
         if incoming_movie.get("watched") or primary_movie.get("watched"):
             merged_movie["watched"] = True
+        if existing_last_played or incoming_last_played:
+            merged_movie["last_played_at"] = max(
+                existing_last_played, incoming_last_played
+            )
         if (
             merged_movie.get("last_played_position") is None
             and incoming_movie.get("last_played_position") is not None

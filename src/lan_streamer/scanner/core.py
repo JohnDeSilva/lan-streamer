@@ -757,17 +757,25 @@ def _merge_episode_into_entry(
     # Reconcile watched status and playback offset
     existing_last_played = existing_entry.get("last_played_at") or 0
     incoming_last_played = episode.get("last_played_at") or 0
+    same_truncated_second = int(existing_last_played) == int(incoming_last_played) and (
+        float(existing_last_played).is_integer()
+        or float(incoming_last_played).is_integer()
+    )
     previous_watched = bool(existing_entry.get("watched"))
-    if incoming_last_played > existing_last_played:
+    if not same_truncated_second and incoming_last_played > existing_last_played:
         existing_entry["watched"] = bool(episode.get("watched"))
         existing_entry["last_played_at"] = episode.get("last_played_at")
         if episode.get("last_played_position") is not None:
             existing_entry["last_played_position"] = episode.get("last_played_position")
-    elif existing_last_played > incoming_last_played:
+    elif not same_truncated_second and existing_last_played > incoming_last_played:
         pass
     else:
         if episode.get("watched") or existing_entry.get("watched"):
             existing_entry["watched"] = True
+        if existing_last_played or incoming_last_played:
+            existing_entry["last_played_at"] = max(
+                existing_last_played, incoming_last_played
+            )
         if (
             existing_entry.get("last_played_position") is None
             and episode.get("last_played_position") is not None

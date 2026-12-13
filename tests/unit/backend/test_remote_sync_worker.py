@@ -1037,3 +1037,112 @@ def test_remote_sync_populates_desktop_cast_tables(tmp_path: Any) -> None:
         assert rows[0].person is not None
         assert rows[0].person.name == "Amy Adams"
         assert rows[0].character == "Louise Banks"
+
+
+def test_back_sync_does_not_unwatch_remote_items_from_checkpoint() -> None:
+    from lan_streamer.backend.remote_sync_worker import (
+        _collect_movie_deltas_for_agent,
+        _collect_tv_deltas_for_agent,
+    )
+
+    movie_events, _ = _collect_movie_deltas_for_agent(
+        combined_items={
+            "Inception": {
+                "name": "Inception",
+                "path": "/movies/Inception.mkv",
+                "watched": False,
+                "last_played_at": 2000,
+                "last_played_position": 300,
+            }
+        },
+        raw_agent_items={
+            "Inception": {
+                "name": "Inception",
+                "path": "/movies/Inception.mkv",
+                "watched": True,
+                "last_played_at": 1000.0,
+                "last_played_position": 0,
+            }
+        },
+        mount_mappings={},
+    )
+    assert movie_events == []
+
+    tv_events, _ = _collect_tv_deltas_for_agent(
+        combined_items={
+            "Show": {
+                "seasons": {
+                    "Season 1": {
+                        "episodes": [
+                            {
+                                "episode_number": 1,
+                                "path": "/tv/Show/S01E01.mkv",
+                                "watched": False,
+                                "last_played_at": 2000,
+                                "last_played_position": 300,
+                            }
+                        ]
+                    }
+                }
+            }
+        },
+        raw_agent_items={
+            "Show": {
+                "seasons": {
+                    "Season 1": {
+                        "episodes": [
+                            {
+                                "episode_number": 1,
+                                "path": "/tv/Show/S01E01.mkv",
+                                "watched": True,
+                                "last_played_at": 1000.0,
+                                "last_played_position": 0,
+                            }
+                        ]
+                    }
+                }
+            }
+        },
+        mount_mappings={},
+    )
+    assert tv_events == []
+
+
+def test_merge_series_data_preserves_watched_on_same_second_int_truncation() -> None:
+    from lan_streamer.scanner.core import merge_series_data
+
+    merged = merge_series_data(
+        {
+            "seasons": {
+                "Season 1": {
+                    "episodes": [
+                        {
+                            "episode_number": 1,
+                            "path": "/tv/Show/S01E01.mkv",
+                            "watched": False,
+                            "last_played_at": 1700000000.5,
+                            "last_played_position": 120,
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "seasons": {
+                "Season 1": {
+                    "episodes": [
+                        {
+                            "episode_number": 1,
+                            "path": "/tv/Show/S01E01.mkv",
+                            "watched": True,
+                            "last_played_at": 1700000000,
+                            "last_played_position": 0,
+                        }
+                    ]
+                }
+            }
+        },
+    )
+    ep1 = merged["seasons"]["Season 1"]["episodes"][0]
+    assert ep1["watched"] is True
+    assert ep1["last_played_at"] == 1700000000.5
