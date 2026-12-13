@@ -423,7 +423,12 @@ class ControllerAgentEventsMixin(_Base):
         cached_last_played_at = cached_item.get("last_played_at")
         if cached_last_played_at is not None:
             try:
-                if float(cached_last_played_at) > float(newest_event["last_played_at"]):
+                cached_ts = float(cached_last_played_at)
+                event_ts = float(newest_event["last_played_at"])
+                same_truncated_second = int(cached_ts) == int(event_ts) and (
+                    cached_ts.is_integer() or event_ts.is_integer()
+                )
+                if not same_truncated_second and cached_ts > event_ts:
                     return False
             except TypeError, ValueError:
                 logger.debug(
