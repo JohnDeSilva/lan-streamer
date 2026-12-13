@@ -271,12 +271,6 @@ def _collect_movie_deltas_for_agent(
         if raw_agent_items is None and not desktop_watched and desktop_position > 0:
             needs_position_sync = True
 
-        needs_unwatched_sync = (
-            not desktop_watched
-            and remote_watched
-            and desktop_last_played > remote_last_played
-        )
-
         if needs_watch_sync:
             remote_path = map_local_path_to_remote(movie_path, mount_mappings)
             watch_events_to_sync.append(
@@ -297,17 +291,6 @@ def _collect_movie_deltas_for_agent(
                     "event": "stop",
                     "watched": False,
                     "position_seconds": float(desktop_position),
-                }
-            )
-        elif needs_unwatched_sync:
-            remote_path = map_local_path_to_remote(movie_path, mount_mappings)
-            watch_events_to_sync.append(
-                {
-                    "media_type": "movie",
-                    "path": remote_path,
-                    "event": "unwatched",
-                    "watched": False,
-                    "position_seconds": 0,
                 }
             )
 
@@ -459,12 +442,6 @@ def _collect_tv_deltas_for_agent(
                 ):
                     needs_position_sync = True
 
-                needs_unwatched_sync = (
-                    not desktop_watched
-                    and remote_watched
-                    and desktop_last_played > remote_last_played
-                )
-
                 if needs_watch_sync:
                     remote_path = map_local_path_to_remote(episode_path, mount_mappings)
                     watch_events_to_sync.append(
@@ -487,17 +464,6 @@ def _collect_tv_deltas_for_agent(
                             "event": "stop",
                             "watched": False,
                             "position_seconds": float(desktop_position),
-                        }
-                    )
-                elif needs_unwatched_sync:
-                    remote_path = map_local_path_to_remote(episode_path, mount_mappings)
-                    watch_events_to_sync.append(
-                        {
-                            "media_type": "episode",
-                            "path": remote_path,
-                            "event": "unwatched",
-                            "watched": False,
-                            "position_seconds": 0,
                         }
                     )
 
@@ -1076,25 +1042,29 @@ def sync_remote_library_from_agent(
             else []
         )
 
-        _merge_existing_database_items(
-            database=database,
-            library_name=library_name,
-            library_type=library_type,
-            combined_items=combined_items,
-            merge_key_to_name=merge_key_to_name,
-            local_roots=local_roots,
-        )
+        from contextlib import nullcontext
 
-        # Serialize the snapshot write with desktop watch-state writes. The
-        # controller re-applies events that arrived during the fetch after the
-        # save, but holding the lock prevents them from interleaving mid-save.
-        _save_synced_library_items(
-            database=database,
-            library_name=library_name,
-            library_type=library_type,
-            combined_items=combined_items,
-            database_lock=database_lock,
-        )
+        # Hold database_lock across both the SQLite merge read and the snapshot
+        # write so concurrent desktop watch-state updates cannot interleave and
+        # get overwritten by an older agent snapshot.
+        lock_context = database_lock if database_lock is not None else nullcontext()
+        with lock_context:
+            _merge_existing_database_items(
+                database=database,
+                library_name=library_name,
+                library_type=library_type,
+                combined_items=combined_items,
+                merge_key_to_name=merge_key_to_name,
+                local_roots=local_roots,
+            )
+
+            _save_synced_library_items(
+                database=database,
+                library_name=library_name,
+                library_type=library_type,
+                combined_items=combined_items,
+                database_lock=None,
+            )
 
         # Synchronize watch state and metadata maps back to agents
         _back_sync_to_agents(

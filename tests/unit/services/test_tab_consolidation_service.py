@@ -363,3 +363,26 @@ def test_merge_movie_records_and_consolidate_edge_cases() -> None:
     )
     assert consolidated["ScalarMeta"] == "ignored"
     assert "Standalone" in consolidated
+
+
+def test_merge_movie_records_preserves_watched_on_same_second_int_truncation() -> None:
+    from lan_streamer.services.tab_consolidation_service import _merge_movie_records
+
+    merged = _merge_movie_records(
+        {
+            "name": "Movie",
+            "path": "/movies/Movie.mkv",
+            "watched": False,
+            "last_played_at": 1700000000.5,
+            "last_played_position": 120,
+        },
+        {
+            "name": "Movie",
+            "path": "/movies/Movie.mkv",
+            "watched": True,
+            "last_played_at": 1700000000,
+            "last_played_position": 0,
+        },
+    )
+    assert merged["watched"] is True
+    assert merged["last_played_at"] == 1700000000.5
