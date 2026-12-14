@@ -284,7 +284,9 @@ def _upsert_seasons(
             if has_files:
                 existing_group["name"] = season_name
             existing_group["episodes"] = _merge_season_episodes(
-                existing_group["episodes"], season_data.get("episodes", [])
+                existing_group["episodes"],
+                season_data.get("episodes", []),
+                preserve_watched=True,
             )
             existing_group["metadata"].update(season_data.get("metadata", {}))
 
