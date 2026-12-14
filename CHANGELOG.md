@@ -1,3 +1,10 @@
+## v0.72.5rc0 (2026-12-14)
+
+### Fix
+
+- **outbox**: serialize enqueue_watch_sync_events to prevent IntegrityError race
+- **agent-db**: preserve watched state when merging duplicate season numbers
+
 ## v0.72.4 (2026-12-13)
 
 ### Fix
