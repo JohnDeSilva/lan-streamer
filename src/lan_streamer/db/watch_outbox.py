@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import logging
 import random
+import threading
 import time
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, delete, select
+from sqlalchemy.exc import IntegrityError
 
 from lan_streamer.db.models import WatchSyncOutbox
 
@@ -17,6 +19,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger("lan_streamer.db.watch_outbox")
 
 MAX_BACKOFF_SECONDS = 300.0
+_ENQUEUE_LOCK = threading.Lock()
+_MAX_ENQUEUE_RETRIES = 3
 
 
 def _default_get_session() -> Any:
@@ -58,105 +62,123 @@ def enqueue_watch_sync_events(
         return 0
 
     open_session = session_factory or _default_get_session
-    enqueued_count = 0
     now = time.time()
 
-    with open_session() as session:
-        session_typed: Session = session
-        pending_by_key: dict[tuple[str, str], WatchSyncOutbox] = {}
-        for event_payload in events:
-            agent_url = str(event_payload.get("agent_url") or "").strip()
-            remote_path = str(event_payload.get("remote_path") or "").strip()
-            if not agent_url or not remote_path:
-                continue
+    with _ENQUEUE_LOCK:
+        for attempt in range(_MAX_ENQUEUE_RETRIES):
+            enqueued_count = 0
+            try:
+                with open_session() as session:
+                    session_typed: Session = session
+                    pending_by_key: dict[tuple[str, str], WatchSyncOutbox] = {}
+                    for event_payload in events:
+                        agent_url = str(event_payload.get("agent_url") or "").strip()
+                        remote_path = str(
+                            event_payload.get("remote_path") or ""
+                        ).strip()
+                        if not agent_url or not remote_path:
+                            continue
 
-            event_name = str(event_payload.get("event") or "complete")
-            media_type = str(event_payload.get("media_type") or "episode")
-            local_path_raw = event_payload.get("local_path")
-            local_path = str(local_path_raw) if local_path_raw else None
-            watched = event_payload.get("watched")
-            position_seconds_raw = event_payload.get("position_seconds")
-            position_seconds = (
-                float(position_seconds_raw)
-                if position_seconds_raw is not None
-                else None
-            )
-            created_at = float(event_payload.get("created_at") or now)
-
-            target_key = (agent_url, remote_path)
-            existing_row = pending_by_key.get(target_key)
-            if existing_row is None:
-                existing_row = session_typed.scalars(
-                    select(WatchSyncOutbox).where(
-                        WatchSyncOutbox.agent_url == agent_url,
-                        WatchSyncOutbox.remote_path == remote_path,
-                    )
-                ).first()
-                if existing_row is not None:
-                    pending_by_key[target_key] = existing_row
-
-            if existing_row is not None:
-                if created_at < existing_row.created_at:
-                    if (
-                        watched is not None
-                        and event_name in ("complete", "unwatched")
-                        and existing_row.event == "stop"
-                        and existing_row.watched is None
-                    ):
-                        # An out-of-order position-only 'stop' arrived before this
-                        # explicit watched toggle; merge the watched flag and bump
-                        # created_at so an in-flight 'stop' drain cannot delete it.
-                        existing_row.media_type = media_type
-                        existing_row.local_path = local_path or existing_row.local_path
-                        existing_row.event = event_name
-                        existing_row.watched = watched
-                        existing_row.created_at = max(
-                            existing_row.created_at + 0.001, now
+                        event_name = str(event_payload.get("event") or "complete")
+                        media_type = str(event_payload.get("media_type") or "episode")
+                        local_path_raw = event_payload.get("local_path")
+                        local_path = str(local_path_raw) if local_path_raw else None
+                        watched = event_payload.get("watched")
+                        position_seconds_raw = event_payload.get("position_seconds")
+                        position_seconds = (
+                            float(position_seconds_raw)
+                            if position_seconds_raw is not None
+                            else None
                         )
-                        existing_row.attempts = 0
-                        existing_row.next_retry_at = 0.0
-                        existing_row.last_error = None
+                        created_at = float(event_payload.get("created_at") or now)
+
+                        target_key = (agent_url, remote_path)
+                        existing_row = pending_by_key.get(target_key)
+                        if existing_row is None:
+                            existing_row = session_typed.scalars(
+                                select(WatchSyncOutbox).where(
+                                    WatchSyncOutbox.agent_url == agent_url,
+                                    WatchSyncOutbox.remote_path == remote_path,
+                                )
+                            ).first()
+                            if existing_row is not None:
+                                pending_by_key[target_key] = existing_row
+
+                        if existing_row is not None:
+                            if created_at < existing_row.created_at:
+                                if (
+                                    watched is not None
+                                    and event_name in ("complete", "unwatched")
+                                    and existing_row.event == "stop"
+                                    and existing_row.watched is None
+                                ):
+                                    # An out-of-order position-only 'stop' arrived before this
+                                    # explicit watched toggle; merge the watched flag and bump
+                                    # created_at so an in-flight 'stop' drain cannot delete it.
+                                    existing_row.media_type = media_type
+                                    existing_row.local_path = (
+                                        local_path or existing_row.local_path
+                                    )
+                                    existing_row.event = event_name
+                                    existing_row.watched = watched
+                                    existing_row.created_at = max(
+                                        existing_row.created_at + 0.001, now
+                                    )
+                                    existing_row.attempts = 0
+                                    existing_row.next_retry_at = 0.0
+                                    existing_row.last_error = None
+                                    enqueued_count += 1
+                                continue
+                            # Preserve an unsent explicit watched toggle if a position-only
+                            # 'stop' checkpoint arrives without a watched flag.
+                            if (
+                                watched is None
+                                and event_name == "stop"
+                                and existing_row.event in ("complete", "unwatched")
+                                and existing_row.watched is not None
+                            ):
+                                watched = existing_row.watched
+                                event_name = existing_row.event
+
+                            existing_row.media_type = media_type
+                            existing_row.local_path = (
+                                local_path or existing_row.local_path
+                            )
+                            existing_row.event = event_name
+                            existing_row.watched = watched
+                            existing_row.position_seconds = position_seconds
+                            existing_row.created_at = created_at
+                            existing_row.attempts = 0
+                            existing_row.next_retry_at = 0.0
+                            existing_row.last_error = None
+                        else:
+                            new_row = WatchSyncOutbox(
+                                agent_url=agent_url,
+                                media_type=media_type,
+                                remote_path=remote_path,
+                                local_path=local_path,
+                                event=event_name,
+                                watched=watched,
+                                position_seconds=position_seconds,
+                                created_at=created_at,
+                                attempts=0,
+                                next_retry_at=0.0,
+                                last_error=None,
+                            )
+                            session_typed.add(new_row)
+                            pending_by_key[target_key] = new_row
                         enqueued_count += 1
-                    continue
-                # Preserve an unsent explicit watched toggle if a position-only
-                # 'stop' checkpoint arrives without a watched flag.
-                if (
-                    watched is None
-                    and event_name == "stop"
-                    and existing_row.event in ("complete", "unwatched")
-                    and existing_row.watched is not None
-                ):
-                    watched = existing_row.watched
-                    event_name = existing_row.event
 
-                existing_row.media_type = media_type
-                existing_row.local_path = local_path or existing_row.local_path
-                existing_row.event = event_name
-                existing_row.watched = watched
-                existing_row.position_seconds = position_seconds
-                existing_row.created_at = created_at
-                existing_row.attempts = 0
-                existing_row.next_retry_at = 0.0
-                existing_row.last_error = None
-            else:
-                new_row = WatchSyncOutbox(
-                    agent_url=agent_url,
-                    media_type=media_type,
-                    remote_path=remote_path,
-                    local_path=local_path,
-                    event=event_name,
-                    watched=watched,
-                    position_seconds=position_seconds,
-                    created_at=created_at,
-                    attempts=0,
-                    next_retry_at=0.0,
-                    last_error=None,
+                    session_typed.commit()
+                break
+            except IntegrityError:
+                if attempt + 1 >= _MAX_ENQUEUE_RETRIES:
+                    raise
+                logger.debug(
+                    "Watch outbox enqueue hit unique constraint race; retrying (%d/%d)",
+                    attempt + 1,
+                    _MAX_ENQUEUE_RETRIES,
                 )
-                session_typed.add(new_row)
-                pending_by_key[target_key] = new_row
-            enqueued_count += 1
-
-        session_typed.commit()
     logger.debug("Enqueued %d watch-sync outbox events", enqueued_count)
     return enqueued_count
 

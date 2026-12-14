@@ -407,3 +407,50 @@ def test_watch_outbox_service_enqueue_and_trigger_and_drain(tmp_path: Path) -> N
         while not mock_drain.called and time.monotonic() < deadline:
             time.sleep(0.02)
         assert mock_drain.called
+
+
+def test_concurrent_enqueue_complete_and_stop_preserves_watched(
+    tmp_path: Path,
+) -> None:
+    import concurrent.futures
+
+    session_factory = _build_session_factory(tmp_path / "outbox_concurrent.db")
+    for iteration in range(10):
+        remote_path = f"/tv/Show/S01E{iteration:02d}.mkv"
+        complete_event = {
+            "agent_url": "http://example.invalid:8080",
+            "media_type": "episode",
+            "remote_path": remote_path,
+            "event": "complete",
+            "watched": True,
+            "created_at": 100.0,
+        }
+        stop_event = {
+            "agent_url": "http://example.invalid:8080",
+            "media_type": "episode",
+            "remote_path": remote_path,
+            "event": "stop",
+            "position_seconds": 0.0,
+            "created_at": 100.01,
+        }
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            future_complete = pool.submit(
+                enqueue_watch_sync_events,
+                [complete_event],
+                session_factory=session_factory,
+            )
+            future_stop = pool.submit(
+                enqueue_watch_sync_events,
+                [stop_event],
+                session_factory=session_factory,
+            )
+            future_complete.result()
+            future_stop.result()
+
+    due = get_due_watch_sync_events(
+        "http://example.invalid:8080",
+        now=9999999999.0,
+        session_factory=session_factory,
+    )
+    assert len(due) == 10
+    assert all(row["event"] == "complete" and row["watched"] is True for row in due)
