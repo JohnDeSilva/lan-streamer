@@ -1,3 +1,21 @@
+## v0.72.9 (2026-12-24)
+
+### Fix
+
+- **dev-dependency**: bump mypy from 2.4.1 to 2.5.0
+
+## v0.72.8 (2026-12-24)
+
+### Fix
+
+- **dev-dependency**: bump ruff from 0.17.7 to 0.17.8
+
+## v0.72.7 (2026-12-24)
+
+### Fix
+
+- **dev-dependency**: bump pytest-xdist from 3.8.0 to 3.9.0
+
 ## v0.72.6 (2026-12-14)
 
 ### Fix
