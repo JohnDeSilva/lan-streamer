@@ -1,3 +1,9 @@
+## v0.72.7 (2026-12-24)
+
+### Fix
+
+- **dev-dependency**: bump pytest-xdist from 3.8.0 to 3.9.0
+
 ## v0.72.6 (2026-12-14)
 
 ### Fix
