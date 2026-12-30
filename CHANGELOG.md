@@ -1,3 +1,9 @@
+## v0.72.11 (2026-12-30)
+
+### Fix
+
+- **dependency**: bump cryptography from 50.0.2 to 51.0.1
+
 ## v0.72.10 (2026-12-30)
 
 ### Fix
