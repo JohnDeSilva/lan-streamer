@@ -1,3 +1,15 @@
+## v0.72.11 (2026-12-30)
+
+### Fix
+
+- **dependency**: bump cryptography from 50.0.2 to 51.0.1
+
+## v0.72.10 (2026-12-30)
+
+### Fix
+
+- **dev-dependency**: bump commitizen from 4.20.1 to 4.21.0
+
 ## v0.72.9 (2026-12-24)
 
 ### Fix
